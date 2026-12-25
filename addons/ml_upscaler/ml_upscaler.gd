@@ -34,6 +34,10 @@ var dlss_preset: int = DLSSPreset.DEFAULT
 ## Both FSR, not XeSS. On = it measures how bright the picture is, as AMD advises. Off = it takes the colours as they are,
 ## which can look a little better when the scene is lit so that it needs no exposure correction. May change at any time.
 var fsr_auto_exposure := true
+## Apple systems only. On = Godot's MetalFX Temporal draws wherever it can. Off = FSR 3.1 as shaders, meant for comparison:
+## it has to rebuild the render buffers twice in every frame, and with depth of field, the camera's auto exposure,
+## [CameraAttributesPhysical], SSR or SSIL the engine's FSR 2 draws instead. May change at any time.
+var use_metalfx := true
 ## Off = the engine's FSR 2.
 var active := true
 ## Finds particles, glass and other transparent things, which have no motion of their own and would leave trails. It
@@ -170,7 +174,7 @@ func current_name(viewport: Viewport) -> String:
 		return _Fsr3.NAME if view.backend == _View.FSR3_SHADERS else _Bridge.version(view.backend as Backend)
 	if viewport.scaling_3d_mode != Viewport.SCALING_3D_MODE_FSR2:
 		return ""
-	return "MetalFX Temporal" if active and view and _MetalFX.fits(viewport) else "FSR 2"
+	return "MetalFX Temporal" if active and use_metalfx and view and _MetalFX.fits(viewport) else "FSR 2"
 
 
 ## Forget the previous frames: for a hard cut that [member cut_distance] and [member cut_angle] miss.
@@ -243,7 +247,7 @@ func _pre_draw() -> void:
 		var viewport := instance_from_id(view.viewport_id) as Viewport
 		if viewport:
 			if _MetalFX.supported():
-				_MetalFX.choose(viewport, active)
+				_MetalFX.choose(viewport, active and use_metalfx)
 			wishes[view] = _wish_for(viewport)
 			any_wanted = any_wanted or wishes[view].backend != _View.NONE
 		else:
@@ -259,9 +263,10 @@ func _pre_draw() -> void:
 
 func _wish_for(viewport: Viewport) -> _View.Wish:
 	var wish := _View.Wish.new()
-	wish.metalfx = active and _MetalFX.fits(viewport)
+	wish.metalfx = active and use_metalfx and _MetalFX.fits(viewport)
+	wish.other_mode = viewport.scaling_3d_mode != Viewport.SCALING_3D_MODE_FSR2
 	if active and not wish.metalfx and not viewport.use_xr and viewport.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2 \
-			and viewport.scaling_3d_scale <= 1.0:
+			and viewport.scaling_3d_scale <= 1.0 and not (_MetalFX.engine_has_it() and _MetalFX.forbids_swap(viewport)):
 		wish.backend = _choose_backend()
 	wish.fixed_exposure = (wish.backend == Backend.FSR3 or wish.backend == Backend.FSR4) and not fsr_auto_exposure
 	wish.dlss_preset = maxi(dlss_preset, 0) if wish.backend == Backend.DLSS else 0
@@ -315,7 +320,7 @@ func _draw_view(view: _View, buffers: RenderSceneBuffersRD, scene: RenderSceneDa
 	# Not for orthogonal and off-centre cameras or two eyes: the engine's FSR 2 takes over in the next frame.
 	var usable := projection.w.w == 0.0 and absf(jitter.x) < 1.0 and absf(jitter.y) < 1.0 and buffers.get_view_count() == 1
 	view.see(buffers, usable)
-	if view.running and buffers.get_scaling_3d_mode() == _View.MODE_OURS:
+	if view.running and buffers.get_scaling_3d_mode() == _View.drawing_mode():
 		_upscale(view, buffers, projection, camera, jitter)
 	view.last_projection = projection
 	view.last_camera = camera
@@ -335,6 +340,7 @@ func _upscale(view: _View, buffers: RenderSceneBuffersRD, projection: Projection
 	var job := _passes.make_job(buffers, projection, jitter, view.wish.delta, view.reset)
 	if view.fsr3:
 		view.fsr3.upscale(job)
+		view.present(buffers)
 		view.reset = false
 	elif _passes.upscale_with_library(view.context, job):
 		view.reset = false

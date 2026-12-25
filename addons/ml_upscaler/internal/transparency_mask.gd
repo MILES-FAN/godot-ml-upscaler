@@ -20,7 +20,6 @@ func _render_callback(_type: int, data: RenderData) -> void:
 		return
 	var buffers := data.get_render_scene_buffers() as RenderSceneBuffersRD
 	# Our textures are there from the first frame we draw on, and never when MetalFX itself uses this mode.
-	copied = passes.ready and buffers != null and buffers.get_scaling_3d_mode() == View.MODE_OURS \
-			and buffers.has_texture(Passes.CONTEXT, &"depth")
+	copied = passes.ready and buffers != null and buffers.get_scaling_3d_mode() == View.drawing_mode() and passes.has_prepared(buffers)
 	if copied:
 		passes.copy_before(buffers)

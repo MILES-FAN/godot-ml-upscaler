@@ -1,8 +1,8 @@
 extends Node3D
 ## Shows the upscaler and measures it. Keys: 1 to 9 choose a mode as the debug panel numbers them,
 ## H toggle debug panel, Space pause/resume, . step one frame, F11 fullscreen.
-## Modes: xess, fsr3, fsr4, fsr4_lite, dlss, fsr2, bilinear, native, reference. Of the addon's own, the panel lists
-## only those that the addon says can run here.
+## Modes: xess, fsr3, fsr4, fsr4_lite, dlss, metalfx_temporal, metalfx_spatial, fsr2, bilinear, native, reference. Of the
+## addon's own, the panel lists only those that the addon says can run here, and MetalFX only where the engine has it.
 ## For tests:  godot --path . --fixed-fps 60 -- --mode=xess --scale=0.667 --shots=<folder> [--static] [--frames=300]
 ## --fixedexposure turns off FSR's own exposure. --dlss_preset=K selects a DLSS render preset (0=Default, A-Z or integer ID).
 ## --nomask leaves out the mask for transparent things, --ab turns it on and off within the run and compares the GPU time.
@@ -25,6 +25,18 @@ const BACKEND_NAMES := {
 	MLUpscaler.Backend.FSR3: "FSR 3.1",
 	MLUpscaler.Backend.FSR4: "FSR 4",
 	MLUpscaler.Backend.DLSS: "DLSS",
+}
+## The engine's own modes; every other one is drawn in FSR 2 mode. MetalFX here is the engine's, without the addon.
+const ENGINE_SCALING := {
+	"metalfx_temporal": Viewport.SCALING_3D_MODE_METALFX_TEMPORAL,
+	"metalfx_spatial": Viewport.SCALING_3D_MODE_METALFX_SPATIAL,
+	"bilinear": Viewport.SCALING_3D_MODE_BILINEAR,
+	"native": Viewport.SCALING_3D_MODE_BILINEAR,
+	"reference": Viewport.SCALING_3D_MODE_BILINEAR,
+}
+const METALFX := {
+	"metalfx_temporal": [RenderingDevice.SUPPORTS_METALFX_TEMPORAL, "MetalFX Temporal"],
+	"metalfx_spatial": [RenderingDevice.SUPPORTS_METALFX_SPATIAL, "MetalFX Spatial"],
 }
 const FSR4_FORCE_MODES := {
 	"fsr4": "int8",
@@ -216,9 +228,14 @@ func _refresh_debug_menu() -> void:
 func _listed_modes() -> Array[String]:
 	var available := MLUpscaler.available_backends()
 	var listed: Array[String] = []
+	var rd := RenderingServer.get_rendering_device()
 	for item: Array in DebugUI.MODES:
-		if not BACKENDS.has(item[0]) or BACKENDS[item[0]] in available:
-			listed.append(item[0])
+		var mode: String = item[0]
+		if BACKENDS.has(mode) and not (BACKENDS[mode] in available):
+			continue
+		if METALFX.has(mode) and not (rd and rd.has_feature(METALFX[mode][0])):
+			continue
+		listed.append(mode)
 	return listed
 
 
@@ -426,10 +443,18 @@ func _relaunch_with_fsr4_force(mode: String) -> bool:
 	return _relaunch(mode, RenderingServer.get_current_rendering_driver_name(), FSR4_FORCE_MODES[mode])
 
 
+## What draws in the engine's MetalFX modes: below the smallest scale of MetalFX Temporal the engine takes FSR 2.
+func _engine_name() -> String:
+	if options.mode == "metalfx_temporal" and render_viewport.scaling_3d_scale \
+			< RenderingServer.get_rendering_device().limit_get(RenderingDevice.LIMIT_METALFX_TEMPORAL_SCALER_MIN_SCALE) / 1e6:
+		return "FSR 2"
+	return METALFX[options.mode][1]
+
+
 func set_driver(driver: String) -> void:
 	driver = driver.to_lower()
 	if driver == RenderingServer.get_current_rendering_driver_name().to_lower() or options.shots != "" \
-			or DisplayServer.get_name() == "headless" or not (driver in ["vulkan", "d3d12"]):
+			or DisplayServer.get_name() == "headless" or not (driver in ["vulkan", "d3d12", "metal"]):
 		_sync_debug_ui()
 		return
 	_relaunch(options.mode, driver, _initial_fsr4_force)
@@ -441,8 +466,9 @@ func set_mode(mode: String) -> void:
 	options.mode = mode
 	_latency_samples.clear()
 	upscaler.active = BACKENDS.has(mode)
+	upscaler.use_metalfx = false # it has a mode of its own here, and FSR 3.1 shall be FSR 3.1
 	upscaler.backend = BACKENDS.get(mode, upscaler.backend)
-	render_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if mode in ["bilinear", "native", "reference"] else Viewport.SCALING_3D_MODE_FSR2
+	render_viewport.scaling_3d_mode = ENGINE_SCALING.get(mode, Viewport.SCALING_3D_MODE_FSR2)
 	render_viewport.scaling_3d_scale = {"native": 1.0, "reference": 2.0}.get(mode, float(options.scale))
 	render_viewport.msaa_3d = Viewport.MSAA_8X if mode == "reference" else Viewport.MSAA_DISABLED
 	_sync_debug_ui()
@@ -614,15 +640,15 @@ func _process(delta: float) -> void:
 		var win_size := get_window().size
 		var source_scale := render_viewport.scaling_3d_scale
 		var source_size := Vector2i(maxi(roundi(target_size.x * source_scale), 1), maxi(roundi(target_size.y * source_scale), 1))
-		var active_name := upscaler.current_name(render_viewport)
+		var active_name := _engine_name() if METALFX.has(options.mode) else upscaler.current_name(render_viewport)
 		var upscale_ms := -1.0
 		if _upscale_timer_end:
 			var raw_ms := -1.0
 			if upscaler.is_running(render_viewport):
 				raw_ms = _upscale_timer_end.upscale_ms
-			elif active_name == "FSR 2":
+			elif active_name == "FSR 2" or active_name.begins_with("MetalFX"):
 				raw_ms = _upscale_timer_end.fsr2_ms
-			if raw_ms >= 0.0:
+			if raw_ms > 0.0: # 0 = the driver measures no GPU times, as on Metal
 				_latency_samples.append(raw_ms)
 				if _latency_samples.size() > LATENCY_WINDOW:
 					_latency_samples.pop_front()

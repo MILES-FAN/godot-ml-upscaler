@@ -18,10 +18,13 @@ const FORMATS := {
 	&"mask": RenderingDevice.DATA_FORMAT_R8_UNORM, # 1 = the history is of no use here
 	&"layer0": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, # what the transparent things add, of this frame and the last in turns
 	&"layer1": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
+	&"output": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, # only in kept, and of the output size
 }
+const USAGE := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT
 
 var rd: RenderingDevice # null before set_up
 var ready := false
+var kept := {} # render buffers' instance id -> { name: texture } of ours that must outlive a rebuild of these buffers
 var fsr3_shaders := Fsr3.Shaders.new() # loaded once they are needed
 
 var _sampler: RID
@@ -98,6 +101,12 @@ func find_transparent(buffers: RenderSceneBuffersRD, frame: int, known: bool) ->
 			[layers[frame % 2], _texture(buffers, &"mask")], params.to_byte_array(), size)
 
 
+## Whether [method prepare] has run for these buffers, so that there is something to compare with.
+func has_prepared(buffers: RenderSceneBuffersRD) -> bool:
+	var own: Variant = kept.get(buffers.get_instance_id())
+	return own.has(&"depth") if own != null else buffers.has_texture(CONTEXT, &"depth")
+
+
 func clear_mask(buffers: RenderSceneBuffersRD) -> void:
 	rd.texture_clear(_texture(buffers, &"mask"), Color.BLACK, 0, 1, 0, 1)
 
@@ -109,7 +118,10 @@ func make_job(buffers: RenderSceneBuffersRD, projection: Projection, jitter: Vec
 	job.depth = _texture(buffers, &"depth")
 	job.motion = _texture(buffers, &"motion")
 	job.mask = _texture(buffers, &"mask")
-	job.output = buffers.get_texture(&"render_buffers", &"color_upscaled")
+	if kept.has(buffers.get_instance_id()):
+		job.output = _texture(buffers, &"output", buffers.get_target_size())
+	else:
+		job.output = buffers.get_texture(&"render_buffers", &"color_upscaled")
 	job.render_size = buffers.get_internal_size()
 	job.output_size = buffers.get_target_size()
 	job.jitter = jitter
@@ -121,6 +133,12 @@ func make_job(buffers: RenderSceneBuffersRD, projection: Projection, jitter: Vec
 	job.far = projection.w.z / maxf(projection.z.z, 1e-9)
 	job.fov_y = 2.0 * atan(1.0 / absf(projection.y.y))
 	return job
+
+
+## Puts the finished picture where the engine looks for it.
+func hand_over(buffers: RenderSceneBuffersRD) -> void:
+	var size := buffers.get_target_size()
+	_run(Shaders.COPY, [_texture(buffers, &"output", size)], [buffers.get_texture(&"render_buffers", &"color_upscaled")], PackedByteArray(), size)
 
 
 ## True when the library does it. Otherwise the same dispatch is a plain upscale.
@@ -140,11 +158,32 @@ func upscale_with_library(context: int, job: Bridge.Job) -> bool:
 
 # --- helpers ---
 
-func _texture(buffers: RenderSceneBuffersRD, name: StringName) -> RID:
+func _texture(buffers: RenderSceneBuffersRD, name: StringName, size := buffers.get_internal_size()) -> RID:
+	var own: Variant = kept.get(buffers.get_instance_id())
+	if own != null:
+		if not own.has(name):
+			var f := RDTextureFormat.new()
+			f.format = FORMATS[name]
+			f.width = size.x
+			f.height = size.y
+			f.usage_bits = USAGE
+			own[name] = rd.texture_create(f, RDTextureView.new())
+		return own[name]
 	if buffers.has_texture(CONTEXT, name):
 		return buffers.get_texture(CONTEXT, name)
-	return buffers.create_texture(CONTEXT, name, FORMATS[name], RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT
-			| RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT, RenderingDevice.TEXTURE_SAMPLES_1, buffers.get_internal_size(), 1, 1, true, false)
+	return buffers.create_texture(CONTEXT, name, FORMATS[name], USAGE, RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
+
+
+## From now on our textures for these buffers are not part of them.
+func keep(buffers_id: int) -> void:
+	drop(buffers_id)
+	kept[buffers_id] = {}
+
+
+func drop(buffers_id: int) -> void:
+	for texture: RID in kept.get(buffers_id, {}).values():
+		rd.free_rid(texture)
+	kept.erase(buffers_id)
 
 
 ## The shaders number their bindings in this order: first what they read, then what they write.

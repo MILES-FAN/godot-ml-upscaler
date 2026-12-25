@@ -27,6 +27,8 @@ const MODES: Array[Array] = [
 	["fsr4", "FSR 4.1"],
 	["fsr4_lite", "FSR 4.1 Lite"],
 	["dlss", "DLSS"],
+	["metalfx_temporal", "MetalFX Temp."],
+	["metalfx_spatial", "MetalFX Spatial"],
 	["fsr2", "FSR 2"],
 	["bilinear", "Bilinear"],
 	["native", "Native"],
@@ -42,6 +44,8 @@ const SCALE_PRESETS: Array[float] = [0.5, 0.58, 0.667, 0.77, 1.0]
 const MODE_TOOLTIPS: Dictionary[String, String] = {
 	"fsr4": "FSR 4.1 (forced INT8). Relaunches demo when switching FSR 4 model.",
 	"fsr4_lite": "FSR 4.1 Lite (forced Lite INT8). Relaunches demo when switching FSR 4 model.",
+	"metalfx_temporal": "Godot's own MetalFX Temporal, without the addon.",
+	"metalfx_spatial": "Godot's own MetalFX Spatial, without the addon. It does no antialiasing.",
 	"reference": "Reference (2x + 8x MSAA)",
 }
 const DLSS_PRESETS: Array[Array] = [
@@ -224,6 +228,7 @@ func _build() -> void:
 	_header_label = Label.new()
 	_header_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_header_label.focus_mode = Control.FOCUS_NONE
+	_header_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS # a long name must not widen the panel
 	_header_label.add_theme_font_size_override(&"font_size", 13)
 	_header_box.add_child(_header_label)
 
@@ -243,6 +248,7 @@ func _build() -> void:
 
 	_status_label = Label.new()
 	_status_label.focus_mode = Control.FOCUS_NONE
+	_status_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_status_label.add_theme_color_override(&"font_color", Color(0.84, 0.86, 0.9))
 	_body.add_child(_status_label)
 
@@ -391,7 +397,8 @@ func _build_options_section() -> void:
 	var driver_group := ButtonGroup.new()
 	var driver_row := HBoxContainer.new()
 	_body.add_child(driver_row)
-	for item: Array in [["vulkan", "Vulkan"], ["d3d12", "Direct3D 12"]]:
+	var other: Array = ["metal", "Metal"] if OS.has_feature("macos") else ["d3d12", "Direct3D 12"]
+	for item: Array in [["vulkan", "Vulkan"], other]:
 		var driver_key: String = item[0]
 		var btn := _make_group_button(item[1], driver_group, driver_selected.emit.bind(driver_key))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL

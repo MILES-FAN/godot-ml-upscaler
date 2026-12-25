@@ -32,7 +32,7 @@ Clone with submodules (`git clone --recurse-submodules`), open the project once 
 
 The overlay lets you switch upscalers, render target and source resolution percentages, scenes (`Simple`, `Complex`, `Storm`), transparency mask, FSR auto-exposure, DLSS preset, sharpness, VSync, and fullscreen, while showing upscale GPU latency.
 
-The overlay lists the upscalers that can run on your system, next to the engine's FSR 2, bilinear and native for comparison. Keys: `1` to `9` choose a mode by its number in the overlay, `H` toggle overlay, `Space` pause, `.` step one frame, `F11` fullscreen, `F3` performance graphs. Command-line options (`-- --scene=complex`, `-- --scene=storm`, etc.) are listed at the top of `demo/demo.gd`.
+The overlay lists the upscalers that can run on your system, next to the engine's FSR 2, MetalFX (macOS), bilinear and native for comparison. Keys: `1` to `9` choose a mode by its number in the overlay, `H` toggle overlay, `Space` pause, `.` step one frame, `F11` fullscreen, `F3` performance graphs. Command-line options (`-- --scene=complex`, `-- --scene=storm`, etc.) are listed at the top of `demo/demo.gd`.
 
 ## Setup
 
@@ -63,6 +63,7 @@ At the start and after a change of backend, resolution or scale, FSR 2 draws for
 | `backend` | `XESS` (default), `FSR3`, `FSR4` or `DLSS`. Can change at any time. Outside Windows FSR 3.1 or MetalFX draws whatever you choose. |
 | `dlss_preset` | DLSS only, default `MLUpscaler.DLSSPreset.DEFAULT` (`0`). Accepts `DLSSPreset` constants (`DEFAULT`, `E`, `F`, `J`, `K`, `L`, `M`) or any positive NGX preset ID so newer `nvngx_dlss.dll` releases can use new presets without updating the addon; unsupported values fall back to `Default`. |
 | `MLUpscaler.dlss_preset_from_name(name)` | Converts `"DEFAULT"`, `"A"`–`"Z"` (case-insensitive), or a numeric string to an NGX preset ID. |
+| `use_metalfx` | macOS only, default `true`. `false` draws with FSR 3.1 instead of MetalFX Temporal, for comparison. With depth of field, camera auto exposure, `CameraAttributesPhysical`, SSR or SSIL, Godot's FSR 2 draws instead. |
 | `active` | `false` switches to Godot's FSR 2. |
 | `transparency_mask` | Reduces trails behind particles and glass. Leave it out of `compositor_effects` if you don't need it; it costs some GPU time. |
 | `fsr_auto_exposure` | FSR 3.1 and 4 only, default `true`. `false` was slightly better in the demo scenes; very bright or dark scenes are untested. |
@@ -103,7 +104,7 @@ PSNR compares with a supersampled reference; higher is better. On a slow GPU the
 - Fast-moving transparent objects look rougher than the rest, because they have no motion vectors.
 - The addon uses Godot's MetalFX mode, which is otherwise only for Apple systems. A new Godot version may break it; 4.7.2 and 4.8 are tested.
 - On Direct3D 12 the addon hooks the command list inside the game's own process. Overlays, capture tools and anti-cheat software do similar things and have not been tested with it. If the hook is lost, FSR 3.1 as shaders takes over.
-- The addon has not been run on Linux or a Mac yet. The FSR 3.1 shaders and the switch to MetalFX were tested on Windows only.
+- On Linux and macOS the addon has been tested much less than on Windows.
 - Godot 4.7 prints "No GDExtension library found" at every start on macOS and Linux, and a warning when exporting for them. Both are harmless; 4.8 does not.
 - Exported games have not been tested.
 
@@ -117,7 +118,7 @@ The DLL is included. To rebuild it, run `addons\ml_upscaler\native\build.bat` wi
 
 ## License
 
-The addon is MIT. It is based on the technique of [godot-fsr-upscaler](https://github.com/W3ltraumaff3/godot-fsr-upscaler) (MIT).
+The addon is MIT, see [LICENSE](LICENSE). It is based on the technique of [godot-fsr-upscaler](https://github.com/W3ltraumaff3/godot-fsr-upscaler) (MIT).
 
 `libxess.dll` is Intel's and may only be distributed unmodified. The four `amd_fidelityfx_*.dll` files and the shaders in `internal/fsr3.glsl` are AMD's, under MIT; the shaders were adapted for Godot in [godotengine/godot#111631](https://github.com/godotengine/godot/pull/111631). Ship `addons/ml_upscaler/licenses/` with your game.
 

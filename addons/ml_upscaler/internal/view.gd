@@ -128,12 +128,14 @@ static func drawing_mode() -> RenderingServer.ViewportScaling3DMode:
 	return MODE_PLAIN if MetalFX.engine_has_it() else MODE_OURS
 
 
-## After the upscaler, still inside the frame. The scene's own colour and depth are gone afterwards.
+## After the upscaler, still inside the frame. The scene's depth is gone afterwards.
 func present(buffers: RenderSceneBuffersRD) -> void:
 	if swap:
+		_passes.save_color(buffers)
 		_configure(buffers, MODE_OURS)
 		_create_output(buffers)
 		_passes.hand_over(buffers)
+		_passes.restore_color(buffers)
 
 
 ## The viewport may live on without the effect: the engine upscales it again.

@@ -225,6 +225,64 @@ void main() {
 }
 """
 
+## For MetalFX, which the engine gives no mask and which does not sharpen: takes the mask through the motion and sharpens what
+## goes in. The sharpening is that of AMD's RCAS (MIT, see licenses/), on colours squeezed into 0 to 1.
+const METALFX_INPUT := """
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0) uniform sampler2D color_buffer;
+layout(set = 0, binding = 1) uniform sampler2D motion_buffer;
+layout(set = 0, binding = 2) uniform sampler2D mask_buffer;
+layout(rgba16f, set = 0, binding = 3) uniform restrict writeonly image2D out_color;
+layout(rg16f, set = 0, binding = 4) uniform restrict writeonly image2D out_motion;
+layout(push_constant, std430) uniform Params {
+	vec2 size;
+	float sharpness; // 0 = none
+	float reset; // 1 = no history anywhere
+} params;
+
+const vec2 NOWHERE = vec2(4.0); // far outside of the last picture: MetalFX finds no history there and takes this frame alone
+
+float brightest(vec3 c) {
+	return max(c.r, max(c.g, c.b));
+}
+vec3 squeezed(ivec2 px) {
+	vec3 c = max(texelFetch(color_buffer, clamp(px, ivec2(0), ivec2(params.size) - 1), 0).rgb, vec3(0.0));
+	return c / (1.0 + brightest(c));
+}
+
+void main() {
+	ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(vec2(px), params.size))) {
+		return;
+	}
+	vec4 color = texelFetch(color_buffer, px, 0);
+	float mask = texelFetch(mask_buffer, px, 0).r;
+	if (params.sharpness > 0.0) {
+		vec3 up = squeezed(px + ivec2(0, -1));
+		vec3 left = squeezed(px + ivec2(-1, 0));
+		vec3 own = squeezed(px);
+		vec3 right = squeezed(px + ivec2(1, 0));
+		vec3 down = squeezed(px + ivec2(0, 1));
+		vec3 low = min(min(up, left), min(right, down));
+		vec3 high = max(max(up, left), max(right, down));
+		// As strong as it can be without leaving 0 to 1.
+		vec3 to_black = min(low, own) / max(4.0 * high, vec3(1e-5));
+		vec3 to_white = (1.0 - max(high, own)) / min(4.0 * low - 4.0, vec3(-1e-5));
+		float lobe = clamp(brightest(max(-to_black, to_white)), -0.1875, 0.0) * params.sharpness;
+		vec3 c = (lobe * (up + left + right + down) + own) / (4.0 * lobe + 1.0);
+		// Brighter than all around only by half, and rain and sparks not at all: they would flicker, and the camera's auto
+		// exposure, for which the brightest pixels count most, would darken the picture.
+		vec3 top = max(high, own);
+		c = clamp(min(c, mix(mix(c, top, 0.5), top, mask)), vec3(0.0), vec3(0.99998));
+		color.rgb = c / (1.0 - brightest(c));
+	}
+	bool useless = params.reset > 0.5 || mask > 0.3;
+	imageStore(out_color, px, color);
+	imageStore(out_motion, px, vec4(useless ? NOWHERE : texelFetch(motion_buffer, px, 0).rg, 0.0, 0.0));
+}
+"""
+
 const UPSCALE := """
 #version 450
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;

@@ -3,7 +3,8 @@ class_name MLUpscaler
 extends CompositorEffect
 ## Intel XeSS, AMD FSR 3.1, AMD FSR 4 and NVIDIA DLSS upscaling for stock Godot, Forward+.
 ## XeSS, FSR 4, DLSS and AMD's own build of FSR 3.1 exist for Windows alone, on Vulkan or Direct3D 12. Elsewhere FSR 3.1 runs as
-## compute shaders. On Apple systems there is also MetalFX Temporal, which is the engine's own.
+## compute shaders. On Apple systems there is also MetalFX Temporal, which is the engine's own; this effect tells it about
+## transparent things and sharpens, neither of which the engine does. The viewport's fsr_sharpness counts for FSR and MetalFX.
 ##
 ## Put [member transparency_mask] and then this into the effects of a [Compositor], call [method attach] for the viewport
 ## and set that viewport to FSR 2 ([constant Viewport.SCALING_3D_MODE_FSR2]) with the render scale of your choice. The
@@ -48,7 +49,6 @@ var cut_angle := deg_to_rad(40.0)
 var _passes := _Passes.new()
 var _views: Array[_View] = []
 var _probe_tasks: Array[int] = [] # main thread only
-var _ours := false # at least one of the backends can run
 
 
 ## Why this backend cannot run on this start of the program, "" = it can. A size it does not take shows only later, and so
@@ -199,10 +199,8 @@ func _init() -> void:
 	access_resolved_depth = true
 	needs_motion_vectors = true
 	enabled = false
-	_ours = unavailable_reason(Backend.XESS) == "" or unavailable_reason(Backend.FSR3) == "" or unavailable_reason(Backend.DLSS) == ""
-	if _ours:
+	if unavailable_reason(Backend.XESS) == "" or unavailable_reason(Backend.FSR3) == "" or unavailable_reason(Backend.DLSS) == "" or metalfx_supported():
 		RenderingServer.call_on_render_thread(_passes.set_up)
-	if _ours or metalfx_supported():
 		RenderingServer.frame_pre_draw.connect(_pre_draw)
 
 
@@ -249,13 +247,11 @@ func _pre_draw() -> void:
 			if metalfx_supported():
 				_MetalFX.choose(viewport, _metalfx_draws(viewport))
 			wishes[view] = _wish_for(viewport)
-			any_wanted = any_wanted or wishes[view].backend != _View.NONE
+			any_wanted = any_wanted or wishes[view].backend != _View.NONE or wishes[view].metalfx
 		else:
 			_views.erase(view)
 			var gone: Array[_View] = [view]
 			RenderingServer.call_on_render_thread(MLUpscaler._release.bind(gone, null))
-	if not _ours:
-		return
 	if enabled != any_wanted:
 		enabled = any_wanted
 	RenderingServer.call_on_render_thread(_begin_frame.bind(wishes))
@@ -328,12 +324,18 @@ func _draw_view(view: _View, buffers: RenderSceneBuffersRD, scene: RenderSceneDa
 	var usable := projection.w.w == 0.0 and absf(jitter.x) < 1.0 and absf(jitter.y) < 1.0 and buffers.get_view_count() == 1
 	view.see(buffers, usable)
 	if view.running and buffers.get_scaling_3d_mode() == _View.drawing_mode():
-		_upscale(view, buffers, projection, camera, jitter)
+		_prepare(view, buffers, projection, camera)
+		_upscale(view, buffers, projection, jitter)
+	elif view.wish.metalfx and usable and buffers.get_scaling_3d_mode() == _View.MODE_OURS:
+		_prepare(view, buffers, projection, camera)
+		_passes.improve_metalfx_input(buffers, view.reset)
+		view.reset = false
 	view.last_projection = projection
 	view.last_camera = camera
 
 
-func _upscale(view: _View, buffers: RenderSceneBuffersRD, projection: Projection, camera: Transform3D, jitter: Vector2) -> void:
+## Depth, motion and mask, and whether the history is of any use.
+func _prepare(view: _View, buffers: RenderSceneBuffersRD, projection: Projection, camera: Transform3D) -> void:
 	var move := view.last_camera.affine_inverse() * camera
 	if move.origin.length() > cut_distance or move.basis.get_rotation_quaternion().get_angle() > cut_angle:
 		view.reset = true
@@ -344,6 +346,9 @@ func _upscale(view: _View, buffers: RenderSceneBuffersRD, projection: Projection
 		view.last_mask_frame = view.frame
 	else:
 		_passes.clear_mask(buffers)
+
+
+func _upscale(view: _View, buffers: RenderSceneBuffersRD, projection: Projection, jitter: Vector2) -> void:
 	var job := _passes.make_job(buffers, projection, jitter, view.wish.delta, view.reset)
 	if view.fsr3:
 		view.fsr3.upscale(job)

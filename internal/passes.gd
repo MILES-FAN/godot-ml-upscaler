@@ -19,7 +19,7 @@ const FORMATS := {
 	&"mask": RenderingDevice.DATA_FORMAT_R8_UNORM, # 1 = the history is of no use here
 	&"layer0": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, # what the transparent things add, of this frame and the last in turns
 	&"layer1": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
-	&"color": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, # only in kept: the scene before the upscaler
+	&"color": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, # only on Apple systems: the scene before the upscaler
 	&"output": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, # only in kept, and of the output size
 	&"adapted": RenderingDevice.DATA_FORMAT_R32_SFLOAT, # only in kept, one pixel: the brightness the camera has got used to
 }
@@ -49,8 +49,8 @@ func set_up() -> void:
 	for source: String in [Shaders.PREPARE, Shaders.COPY, Shaders.MASK, Shaders.UPSCALE]:
 		if not _compile(source):
 			return
-	if MetalFX.engine_has_it(): # for View.swap
-		for source: String in [Shaders.AVERAGE, Shaders.ADAPT, Shaders.EXPOSE]:
+	if MetalFX.engine_has_it(): # the last one for MetalFX itself, the others for View.swap
+		for source: String in [Shaders.AVERAGE, Shaders.ADAPT, Shaders.EXPOSE, Shaders.METALFX_INPUT]:
 			if not _compile(source):
 				return
 		if not _compile_depth():
@@ -164,6 +164,17 @@ func make_job(buffers: RenderSceneBuffersRD, projection: Projection, jitter: Vec
 	job.far = projection.w.z / maxf(projection.z.z, 1e-9)
 	job.fov_y = 2.0 * atan(1.0 / absf(projection.y.y))
 	return job
+
+
+## For MetalFX, which the engine runs next: changes what it is going to read. Needs [method prepare] and a mask.
+func improve_metalfx_input(buffers: RenderSceneBuffersRD, reset: bool) -> void:
+	const STRONGEST := 0.8 # more makes single bright pixels flicker, as MetalFX comes after the sharpening
+	var size := buffers.get_internal_size()
+	var sharpness := clampf(1.0 - buffers.get_fsr_sharpness() * 0.5, 0.0, 1.0) * STRONGEST
+	_run(Shaders.COPY, [buffers.get_color_layer(0)], [_texture(buffers, &"color")], PackedByteArray(), size)
+	_run(Shaders.METALFX_INPUT, [_texture(buffers, &"color"), _texture(buffers, &"motion"), _texture(buffers, &"mask")],
+			[buffers.get_color_layer(0), buffers.get_velocity_layer(0)],
+			PackedFloat32Array([size.x, size.y, sharpness, 1.0 if reset else 0.0]).to_byte_array(), size)
 
 
 ## Before a rebuild of the buffers: keeps what the engine still needs of them. The depth is kept already, by [method prepare].

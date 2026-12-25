@@ -1,5 +1,6 @@
 extends Node3D
-## A rainy street corner at dusk that is hard for temporal upscalers: wires, fences, leaves, neon, glass, water, particles.
+## A rainy street corner at dusk that is hard for temporal upscalers: wires, fences, leaves, neon, glass, water, particles,
+## and displays whose text runs in all directions.
 ## Everything is made in code. All motion is a function of the frame number given to set_time().
 ## The shop front is the plane z = 0, the street runs along x, the camera looks to -z from the other pavement (z = 9.5).
 
@@ -16,6 +17,10 @@ const FONT := {"A": "25755", "B": "65656", "C": "34443", "D": "65556", "E": "746
 	"9": "75716", ".": "00002", "-": "00700", ":": "02020"}
 const WORDS := ["NOODLE", "RICE", "SOUP", "TEA", "EGG", "MISO", "SPICY", "SMALL", "LARGE", "HOT", "FRESH", "DAILY", "OPEN", "6.50", "8.20", "12.00", "NO.7", "WITH", "AND", "EXTRA"]
 
+## What [method set_effects] knows.
+const EFFECTS: Array[String] = ["glow", "dof", "ssr", "ssil", "exposure", "fog"]
+
+var environment := Environment.new()
 var rng := RandomNumberGenerator.new()
 var noise: Image # 512 x 512, seamless
 var batches: Dictionary = {} # Material -> SurfaceTool, everything added since the last _flush()
@@ -64,6 +69,7 @@ func setup(with_transparents: bool) -> void:
 	_flush(self, LAYER_STATIC)
 	_build_plants()
 	_build_movers()
+	_build_displays()
 	if with_transparents:
 		_build_transparents()
 	set_time(0)
@@ -89,6 +95,46 @@ func set_time(t: float) -> void:
 		hologram.position.y = 4.95 + 0.06 * sin(t * 0.03)
 	for m in time_materials:
 		m.set_shader_parameter(&"t", float(t))
+
+
+## Turns on these effects of the engine and no others, and returns what the camera needs for them. Without them the picture is
+## easier to compare: glow, for one, spreads the light of the transparent things over opaque pixels.
+func set_effects(on: Array[String]) -> CameraAttributes:
+	environment.glow_enabled = "glow" in on
+	environment.glow_intensity = 0.7
+	environment.glow_hdr_threshold = 1.0
+	environment.ssr_enabled = "ssr" in on # wet asphalt and pavement, tiles, dark windows; the puddles search their own
+	environment.ssr_max_steps = 96
+	environment.ssr_depth_tolerance = 0.3
+	for m: StandardMaterial3D in [mats.asphalt, mats.pavement]: # wetter, so that there is more to see in it
+		m.roughness = 0.45 if "ssr" in on else 1.0
+		m.metallic_specular = 0.9 if "ssr" in on else 0.5
+	environment.ssil_enabled = "ssil" in on
+	environment.ssil_radius = 5.0
+	environment.ssil_intensity = 3.0
+	environment.volumetric_fog_enabled = "fog" in on # cones of light below the street lamps
+	environment.volumetric_fog_density = 0.018
+	environment.volumetric_fog_albedo = Color(0.85, 0.82, 0.88)
+	environment.volumetric_fog_anisotropy = 0.3
+	environment.volumetric_fog_length = 40.0
+	environment.volumetric_fog_ambient_inject = 0.15
+	environment.volumetric_fog_sky_affect = 0.0
+	if not ("dof" in on or "exposure" in on):
+		return null
+	var attributes := CameraAttributesPractical.new()
+	attributes.dof_blur_near_enabled = "dof" in on # the shop front is sharp, 9.5 m away
+	attributes.dof_blur_near_distance = 4.0
+	attributes.dof_blur_near_transition = 2.5
+	attributes.dof_blur_far_enabled = "dof" in on
+	attributes.dof_blur_far_distance = 13.0
+	attributes.dof_blur_far_transition = 12.0
+	attributes.dof_blur_amount = 0.08
+	attributes.auto_exposure_enabled = "exposure" in on
+	attributes.auto_exposure_scale = 0.24 # the usual brightness here, so that the picture stays as it is on average
+	attributes.auto_exposure_min_sensitivity = 80.0
+	attributes.auto_exposure_max_sensitivity = 480.0
+	attributes.auto_exposure_speed = 1.0
+	return attributes
 
 
 ## A smooth triangle wave: stands still at t = 0, then soon moves at a constant speed.
@@ -423,7 +469,6 @@ func _light(light: Light3D, at: Vector3, color: Color, energy: float, reach: flo
 
 
 func _build_light() -> void:
-	var environment := Environment.new()
 	var sky := ShaderMaterial.new()
 	sky.shader = Shader.new()
 	sky.shader.code = SKY
@@ -444,7 +489,6 @@ func _build_light() -> void:
 	environment.fog_light_color = Color(0.5, 0.36, 0.45)
 	environment.fog_density = 0.006
 	environment.fog_sky_affect = 0.0
-	# No glow: it would spread light of the transparent things over opaque pixels.
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	add_child(world)
@@ -1011,6 +1055,84 @@ func _build_movers() -> void:
 	_flush(sign_board, LAYER_MOVING)
 
 
+## Displays with text that runs in all directions. The engine has no motion vectors for it, as only a texture coordinate
+## changes, and unlike transparent things it is in no mask either: an upscaler has to notice by itself that the old picture
+## does not fit any more, or the letters smear.
+func _build_displays() -> void:
+	const AMBER := Color(1.0, 0.62, 0.12)
+	const CYAN := Color(0.25, 0.85, 1.0)
+	const PINK := Color(1.0, 0.3, 0.5)
+	const GREEN := Color(0.35, 1.0, 0.45)
+	const WHITE := Color(0.95, 0.95, 1.0)
+	# Above the left alley: bands to the left and to the right, columns up and down.
+	_box(mats.dark, Vector3(-8.5, 4.4, 0.24), Vector3(2.9, 3.1, 0.1))
+	_display(["Welcome to Noodle Street   +++   open day and night   +++   "], 0.42, AMBER, Vector3(-8.5, 5.68, 0.3), Vector2(2.8, 0.42), Vector2(-0.016, 0))
+	_display(["Bus 42 to the harbour leaves in 7 minutes  -  mind the puddles  -  "], 0.24, CYAN, Vector3(-8.5, 5.32, 0.3), Vector2(2.8, 0.26), Vector2(0.011, 0))
+	_display(["Miso ramen  8.20", "Udon  7.50", "Dumplings  5.90", "Fried rice  6.80", "Green tea  2.40", "Spicy soup  7.10", "Egg noodles  6.50", ""],
+			0.2, WHITE, Vector3(-9.21, 4.24, 0.3), Vector2(1.38, 1.84), Vector2(0, 0.007))
+	_display(["18:04 Airport", "18:11 Old Town", "18:15 Museum", "18:23 Harbour", "18:30 Stadium", "18:42 North Hill", ""],
+			0.2, GREEN, Vector3(-7.79, 4.24, 0.3), Vector2(1.38, 1.84), Vector2(0, -0.01))
+	_display(["News: heavy rain until midnight, trains are running late, umbrellas are sold out  ***  "], 0.34, PINK, Vector3(-8.5, 3.1, 0.3), Vector2(2.8, 0.38), Vector2(-0.034, 0))
+	# Above the right alley: a page that rolls up, and words that run diagonally.
+	_box(mats.dark, Vector3(8.5, 4.4, 0.24), Vector3(2.9, 3.1, 0.1))
+	_display(["The night market opens", "at eight. Forty kitchens", "cook under one roof,", "from grilled fish to", "sweet bean cake. Take", "the stairs behind the", "garage and follow the", "red lanterns.", ""],
+			0.22, WHITE, Vector3(8.5, 4.96, 0.3), Vector2(2.8, 1.86), Vector2(0, 0.006))
+	_display(["SALE today   ", "   fresh tea"], 0.42, AMBER, Vector3(8.5, 3.43, 0.3), Vector2(2.8, 1.04), Vector2(-0.013, 0.009))
+	# A thin line above the shop's name, and one on the van, which moves by itself.
+	_box(mats.dark, Vector3(-2.4, 4.34, 0.07), Vector3(7.6, 0.27, 0.1))
+	_display(["Today only: two bowls for the price of one  -  ask for the chef's secret broth  -  no reservations, no hurry, no phones  -  "],
+			0.22, GREEN, Vector3(-2.4, 4.34, 0.125), Vector2(7.5, 0.23), Vector2(-0.02, 0))
+	_flush(self, LAYER_STATIC)
+	_display(["Hot soup in ten minutes or your money back   >>>   "], 0.2, AMBER, Vector3(-0.85, 1.83, 0.95), Vector2(2.3, 0.21), Vector2(0.015, 0), van)
+
+
+## [param line]: height of a line in metres. [param motion]: how far the text runs in one frame, in metres to the right and up.
+func _display(lines: Array[String], line: float, color: Color, at: Vector3, size: Vector2, motion: Vector2, parent: Node3D = self) -> void:
+	var page := _page(lines, size.x / line if motion.x == 0.0 else 0.0) # what only goes up or down is not repeated sideways
+	var meters := Vector2(page.get_width(), page.get_height()) * line * lines.size() / page.get_height()
+	var quad := QuadMesh.new()
+	quad.size = size
+	var instance := MeshInstance3D.new()
+	instance.mesh = quad
+	instance.material_override = _shader_material(DISPLAY, {&"page": _texture(page), &"color": Vector3(color.r, color.g, color.b) * 1.5,
+			&"shown": size / meters, &"motion": Vector2(-motion.x, motion.y) / meters}, true)
+	instance.position = at
+	instance.layers = LAYER_MOVING
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(instance)
+
+
+## Lines of text in the engine's own font, white with the shape in alpha. [param least_width] is in lines.
+func _page(lines: Array[String], least_width: float) -> Image:
+	const SIZE := 48
+	const LINE := 64
+	var server := TextServerManager.get_primary_interface()
+	var font: RID = ThemeDB.fallback_font.get_rids()[0]
+	var pixels := Vector2i(SIZE, 0)
+	var widths := PackedInt32Array()
+	for text in lines:
+		var width := 0.0
+		for i in text.length():
+			width += server.font_get_glyph_advance(font, SIZE, server.font_get_glyph_index(font, SIZE, text.unicode_at(i), 0)).x
+		widths.append(ceili(width))
+	var page := Image.create_empty(maxi(Array(widths).max() + (0 if lines.size() == 1 else 16), ceili(least_width * LINE)), LINE * lines.size(), false, Image.FORMAT_LA8)
+	page.fill(Color(1, 1, 1, 0))
+	server.font_render_range(font, pixels, 32, 126)
+	var sheets := {} # number of the font's texture -> Image
+	for row in lines.size():
+		var x := 0.0 if lines.size() == 1 else 8.0
+		for i in lines[row].length():
+			var glyph := server.font_get_glyph_index(font, SIZE, lines[row].unicode_at(i), 0)
+			var sheet := server.font_get_glyph_texture_idx(font, pixels, glyph)
+			if sheet >= 0:
+				if not sheets.has(sheet):
+					sheets[sheet] = server.font_get_texture_image(font, pixels, sheet)
+				var corner := Vector2(x, row * LINE + 48) + server.font_get_glyph_offset(font, pixels, glyph)
+				page.blend_rect(sheets[sheet], Rect2i(server.font_get_glyph_uv_rect(font, pixels, glyph)), Vector2i(corner.round()))
+			x += server.font_get_glyph_advance(font, SIZE, glyph).x
+	return page
+
+
 # --- Transparent things -----------------------------------------------------------------------------------------------
 
 func _shader_material(code: String, parameters := {}, moving := false) -> ShaderMaterial:
@@ -1291,6 +1413,20 @@ void fragment() {
 	float sweep = pow(fract(world.y * 0.6 - t * 0.008), 8.0);
 	ALBEDO = mix(vec3(0.05, 0.55, 0.9), vec3(0.4, 0.95, 1.0), rim) * (0.3 + 0.9 * rim) * (0.35 + 0.65 * lines) + vec3(0.3, 0.7, 0.8) * sweep;
 	ALPHA = 0.6;
+}
+"
+
+## A page of text that runs across a display and repeats.
+const DISPLAY := "shader_type spatial;
+render_mode unshaded;
+uniform sampler2D page : repeat_enable, filter_linear_mipmap_anisotropic;
+uniform vec3 color;
+uniform vec2 shown; // part of the page the display shows
+uniform vec2 motion; // in pages per frame
+uniform float t;
+
+void fragment() {
+	ALBEDO = mix(vec3(0.008, 0.01, 0.014), color, texture(page, UV * shown + motion * t).a);
 }
 "
 

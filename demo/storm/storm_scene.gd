@@ -27,6 +27,9 @@ const NIGHT := Color(0.075, 0.10, 0.135) # light of the air, for ambient light a
 const FLASH_AIR := Color(0.40, 0.46, 0.60)
 const HOUSE := AABB(Vector3(-2.6, 0, -2.2), Vector3(2.0, 2.35, 4.0)) # wheelhouse, in the ship
 
+## What [method set_effects] knows. Volumetric fog is always there.
+const EFFECTS: Array[String] = ["glow", "dof", "ssr", "ssil", "exposure"]
+
 var rng := RandomNumberGenerator.new()
 var noise: Image # 256 x 256, seamless
 var generator := FastNoiseLite.new()
@@ -133,6 +136,39 @@ func set_time(t: float) -> void:
 		m.set_shader_parameter(&"air", Vector3(air.r, air.g, air.b))
 		m.set_shader_parameter(&"flash", flash)
 		m.set_shader_parameter(&"ship_inverse", inverse)
+
+
+## Turns on these effects of the engine and no others, and returns what the camera needs for them. Without them the picture is
+## easier to compare: glow, for one, spreads the light of the transparent things over opaque pixels, and with auto exposure
+## the brightness no longer follows t alone.
+func set_effects(on: Array[String]) -> CameraAttributes:
+	environment.glow_enabled = "glow" in on
+	environment.glow_intensity = 0.8
+	environment.glow_hdr_threshold = 1.0
+	environment.ssr_enabled = "ssr" in on # the wet deck; the sea is transparent and gets none
+	environment.ssr_max_steps = 96
+	environment.ssr_depth_tolerance = 0.3
+	mats.deck.roughness = 0.4 if "ssr" in on else 1.0 # wetter, so that there is more to see in it
+	mats.deck.metallic_specular = 0.9 if "ssr" in on else 0.5
+	environment.ssil_enabled = "ssil" in on
+	environment.ssil_radius = 5.0
+	environment.ssil_intensity = 3.0
+	if not ("dof" in on or "exposure" in on):
+		return null
+	var attributes := CameraAttributesPractical.new()
+	attributes.dof_blur_near_enabled = "dof" in on # the ship is sharp, the shore is not
+	attributes.dof_blur_near_distance = 2.5
+	attributes.dof_blur_near_transition = 1.5
+	attributes.dof_blur_far_enabled = "dof" in on
+	attributes.dof_blur_far_distance = 18.0
+	attributes.dof_blur_far_transition = 25.0
+	attributes.dof_blur_amount = 0.07
+	attributes.auto_exposure_enabled = "exposure" in on # the lightning dazzles, then the night is darker for a moment
+	attributes.auto_exposure_scale = 0.16 # the usual brightness here, so that the night stays as it is
+	attributes.auto_exposure_min_sensitivity = 64.0
+	attributes.auto_exposure_max_sensitivity = 800.0
+	attributes.auto_exposure_speed = 2.0
+	return attributes
 
 
 ## Brightness 0..1 of the lightning at frame t.
@@ -511,7 +547,6 @@ func _build_light() -> void:
 	environment.fog_enabled = true
 	environment.fog_density = 0.0022
 	environment.fog_sky_affect = 0.0
-	# No glow: it would spread light of the transparent things over opaque pixels. No auto exposure: brightness follows t alone.
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	add_child(world)

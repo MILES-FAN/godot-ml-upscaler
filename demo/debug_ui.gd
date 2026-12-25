@@ -8,6 +8,7 @@ signal output_scale_changed(output_scale: float)
 signal scale_changed(scale_value: float)
 signal scene_selected(scene_name: String)
 signal glass_toggled(enabled: bool)
+signal effect_toggled(effect: String, enabled: bool)
 signal pause_toggled(paused: bool)
 signal step_requested(frames: int)
 signal reset_frame_requested
@@ -39,12 +40,20 @@ const SCENES: Array[Array] = [
 	["complex", "Complex"],
 	["storm", "Storm"],
 ]
+## The engine's effects that a scene may have.
+const EFFECTS: Array[Array] = [
+	["glow", "Bloom", "Glow"],
+	["dof", "DoF", "Depth of field"],
+	["ssr", "SSR", "Screen-space reflections"],
+	["ssil", "SSIL", "Screen-space indirect lighting"],
+	["exposure", "Auto Exposure", "The camera gets used to the brightness of the scene. This is not FSR's own exposure below."],
+	["fog", "Vol. Fog", "Volumetric fog"],
+]
 const OUTPUT_PRESETS: Array[float] = [0.5, 0.667, 0.75, 1.0]
 const SCALE_PRESETS: Array[float] = [0.5, 0.58, 0.667, 0.77, 1.0]
 const MODE_TOOLTIPS: Dictionary[String, String] = {
 	"fsr4": "FSR 4.1 (forced INT8). Relaunches demo when switching FSR 4 model.",
 	"fsr4_lite": "FSR 4.1 Lite (forced Lite INT8). Relaunches demo when switching FSR 4 model.",
-	"metalfx_temporal": "Godot's own MetalFX Temporal, without the addon.",
 	"metalfx_spatial": "Godot's own MetalFX Spatial, without the addon. It does no antialiasing.",
 	"reference": "Reference (2x + 8x MSAA)",
 }
@@ -78,6 +87,8 @@ var _scale_value_label: Label
 var _scale_slider: HSlider
 var _scale_buttons: Array[Button] = []
 var _glass_check: CheckBox
+var _effect_box: VBoxContainer
+var _effect_buttons: Dictionary[String, Button] = {}
 var _pause_button: Button
 var _frame_label: Label
 var _mask_check: CheckBox
@@ -156,6 +167,12 @@ func apply_state(state: Dictionary) -> void:
 	_scale_value_label.text = "%d%% (%dx%d)" % [pct, source_size.x, source_size.y]
 
 	_glass_check.set_pressed_no_signal(state.get("glass", true))
+	var effects: Array = state.get("effects", [])
+	var scene_effects: Array = state.get("scene_effects", [])
+	_effect_box.visible = not scene_effects.is_empty()
+	for key: String in _effect_buttons:
+		_effect_buttons[key].visible = key in scene_effects
+		_effect_buttons[key].set_pressed_no_signal(key in effects)
 	_pause_button.set_pressed_no_signal(is_paused)
 	_pause_button.text = "Resume [Space]" if is_paused else "Pause [Space]"
 	_mask_check.set_pressed_no_signal(state.get("mask", true))
@@ -375,6 +392,20 @@ func _build_scene_section() -> void:
 
 	_glass_check = _make_checkbox("Glass / Transparents", glass_toggled.emit)
 	_body.add_child(_glass_check)
+
+	_effect_box = VBoxContainer.new()
+	_effect_box.add_child(_section_label("Effects"))
+	_body.add_child(_effect_box)
+	var effect_grid := GridContainer.new()
+	effect_grid.columns = 3
+	_effect_box.add_child(effect_grid)
+	for item: Array in EFFECTS:
+		var effect: String = item[0]
+		var btn := _make_toggle(item[1], func(on: bool) -> void: effect_toggled.emit(effect, on))
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.tooltip_text = item[2]
+		effect_grid.add_child(btn)
+		_effect_buttons[effect] = btn
 
 	var play_row := HBoxContainer.new()
 	_body.add_child(play_row)

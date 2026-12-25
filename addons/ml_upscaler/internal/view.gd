@@ -29,6 +29,10 @@ class Wish:
 	var mip_bias := 0.0
 	var anisotropy := 0
 	var delta := 0.0
+	# Only for View.swap:
+	var history := false # SSR or SSIL is on
+	## The camera's auto exposure: lowest and highest brightness, and the share of the way to a new one in this frame. Empty = off.
+	var exposure := PackedFloat32Array()
 
 
 var viewport_id := 0
@@ -57,9 +61,11 @@ var _task_result: Array[int] = []
 
 ## Where the engine has MetalFX built in, buffers in MODE_OURS would make it draw over our picture. There the scene is
 ## drawn in MODE_PLAIN, and [method present] rebuilds the buffers in MODE_OURS when it is too late for MetalFX in this
-## frame but early enough for the engine to read our picture.
+## frame but early enough for the engine to read our picture. A rebuild empties the buffers, so passes.gd saves what the
+## engine still needs and puts it back.
 var swap := MetalFX.engine_has_it()
 var _kept_for := 0 # the buffers whose textures passes.gd keeps for us
+var _exposed_frame := LONG_AGO # the last one with auto exposure
 var _passes: Passes
 var _buffers: WeakRef
 var _last_usable_frame := LONG_AGO
@@ -109,8 +115,13 @@ func begin_frame(new_wish: Wish, passes: Passes) -> void:
 		running = true
 		reset = true
 		last_mask_frame = LONG_AGO
+		_exposed_frame = LONG_AGO
 	if running and swap and mode != MODE_PLAIN:
 		_configure(buffers, MODE_PLAIN)
+		if wish.history:
+			passes.restore_history(buffers)
+		else:
+			passes.drop_history(_kept_for)
 	elif not running:
 		_drop_kept()
 
@@ -128,14 +139,16 @@ static func drawing_mode() -> RenderingServer.ViewportScaling3DMode:
 	return MODE_PLAIN if MetalFX.engine_has_it() else MODE_OURS
 
 
-## After the upscaler, still inside the frame. The scene's depth is gone afterwards.
+## After the upscaler, still inside the frame.
 func present(buffers: RenderSceneBuffersRD) -> void:
 	if swap:
-		_passes.save_color(buffers)
+		_passes.save(buffers, wish.history)
 		_configure(buffers, MODE_OURS)
 		_create_output(buffers)
 		_passes.hand_over(buffers)
-		_passes.restore_color(buffers)
+		_passes.restore(buffers, wish.exposure, _exposed_frame != frame - 1)
+		if not wish.exposure.is_empty():
+			_exposed_frame = frame
 
 
 ## The viewport may live on without the effect: the engine upscales it again.

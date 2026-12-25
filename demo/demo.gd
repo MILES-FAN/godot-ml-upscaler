@@ -2,12 +2,14 @@ extends Node3D
 ## Shows the upscaler and measures it. Keys: 1 to 9 choose a mode as the debug panel numbers them,
 ## H toggle debug panel, Space pause/resume, . step one frame, F11 fullscreen.
 ## Modes: xess, fsr3, fsr4, fsr4_lite, dlss, metalfx_temporal, metalfx_spatial, fsr2, bilinear, native, reference. Of the
-## addon's own, the panel lists only those that the addon says can run here, and MetalFX only where the engine has it.
+## addon's own, the panel lists only those that the addon says can run here, and MetalFX Spatial only where the engine has it.
 ## For tests:  godot --path . --fixed-fps 60 -- --mode=xess --scale=0.667 --shots=<folder> [--static] [--frames=300]
 ## --fixedexposure turns off FSR's own exposure. --dlss_preset=K selects a DLSS render preset (0=Default, A-Z or integer ID).
 ## --nomask leaves out the mask for transparent things, --ab turns it on and off within the run and compares the GPU time.
 ## --scene=complex shows a rainy street corner full of glass, leaves, wires and particles in place of the simple scene,
 ## --scene=storm a ship in a thunderstorm. --every=30 saves a picture of each of the last 30 frames.
+## --effects=all or --effects=glow,dof,ssr,ssil,exposure,fog turns on effects of the engine in the complex and the storm scene.
+## The panel starts with all of them, a test with none.
 ## --glass adds glass and particles, --glass=hidden the same scene without them (to find the pixels they cover).
 ## Everything that moves depends on the frame number alone, so pictures of two runs can be compared.
 
@@ -19,24 +21,21 @@ const BACKENDS := {
 	"fsr4": MLUpscaler.Backend.FSR4,
 	"fsr4_lite": MLUpscaler.Backend.FSR4,
 	"dlss": MLUpscaler.Backend.DLSS,
+	"metalfx_temporal": MLUpscaler.Backend.METALFX,
 }
 const BACKEND_NAMES := {
 	MLUpscaler.Backend.XESS: "XeSS",
 	MLUpscaler.Backend.FSR3: "FSR 3.1",
 	MLUpscaler.Backend.FSR4: "FSR 4",
 	MLUpscaler.Backend.DLSS: "DLSS",
+	MLUpscaler.Backend.METALFX: "MetalFX Temporal",
 }
-## The engine's own modes; every other one is drawn in FSR 2 mode. MetalFX here is the engine's, without the addon.
+## The engine's own modes; every other one is drawn in FSR 2 mode.
 const ENGINE_SCALING := {
-	"metalfx_temporal": Viewport.SCALING_3D_MODE_METALFX_TEMPORAL,
 	"metalfx_spatial": Viewport.SCALING_3D_MODE_METALFX_SPATIAL,
 	"bilinear": Viewport.SCALING_3D_MODE_BILINEAR,
 	"native": Viewport.SCALING_3D_MODE_BILINEAR,
 	"reference": Viewport.SCALING_3D_MODE_BILINEAR,
-}
-const METALFX := {
-	"metalfx_temporal": [RenderingDevice.SUPPORTS_METALFX_TEMPORAL, "MetalFX Temporal"],
-	"metalfx_spatial": [RenderingDevice.SUPPORTS_METALFX_SPATIAL, "MetalFX Spatial"],
 }
 const FSR4_FORCE_MODES := {
 	"fsr4": "int8",
@@ -104,7 +103,7 @@ var debug_menu: CanvasLayer
 var options := {
 	"mode": "xess", "scale": "0.667", "outscale": "1.0", "frames": "300", "shots": "", "static": "",
 	"resize": "", "glass": "", "nomask": "", "ab": "", "scene": "", "every": "", "fixedexposure": "",
-	"dlss_preset": "", "frame": "", "sharpness": "", "vsync": "", "relaunch": "",
+	"dlss_preset": "", "frame": "", "sharpness": "", "vsync": "", "relaunch": "", "effects": "",
 }
 var frame := 0
 var sim_time := 0.0
@@ -112,6 +111,7 @@ var sim_frame := 0
 var paused := false
 var glass_enabled := true
 var mask_enabled := true
+var effects: Array[String] = [] # wanted ones, whether the scene has them or not
 var output_scale := 1.0
 var _initial_fsr4_force := ""
 var _listed: Array[String] = [] # the modes in the debug panel
@@ -136,6 +136,10 @@ func _ready() -> void:
 		sim_frame = int(sim_time)
 	glass_enabled = options.glass != "hidden" and (options.glass != "" or options.scene != "" or options.shots == "")
 	mask_enabled = options.nomask == ""
+	if options.effects == "all" or options.effects == "" and not options.shots:
+		effects.assign(DebugUI.EFFECTS.map(func(item: Array) -> String: return item[0]))
+	else:
+		effects.assign(options.effects.split(",", false))
 	output_scale = clampf(float(options.outscale), 0.25, 1.0)
 	if not options.shots and _initial_fsr4_force == "lite" and options.mode == "fsr4":
 		options.mode = "fsr4_lite"
@@ -201,6 +205,7 @@ func _setup_debug_ui() -> void:
 	debug_ui.scale_changed.connect(set_scale_value)
 	debug_ui.scene_selected.connect(set_scene)
 	debug_ui.glass_toggled.connect(set_glass)
+	debug_ui.effect_toggled.connect(set_effect)
 	debug_ui.pause_toggled.connect(set_paused)
 	debug_ui.step_requested.connect(step_frame)
 	debug_ui.reset_frame_requested.connect(reset_frame)
@@ -233,7 +238,7 @@ func _listed_modes() -> Array[String]:
 		var mode: String = item[0]
 		if BACKENDS.has(mode) and not (BACKENDS[mode] in available):
 			continue
-		if METALFX.has(mode) and not (rd and rd.has_feature(METALFX[mode][0])):
+		if mode == "metalfx_spatial" and not (rd and rd.has_feature(RenderingDevice.SUPPORTS_METALFX_SPATIAL)):
 			continue
 		listed.append(mode)
 	return listed
@@ -290,6 +295,8 @@ func _sync_debug_ui() -> void:
 		"source_size": source_size,
 		"scale": float(options.scale),
 		"glass": glass_enabled,
+		"effects": effects,
+		"scene_effects": complex.EFFECTS if complex else [],
 		"paused": paused,
 		"mask": mask_enabled,
 		"auto_exposure": upscaler.fsr_auto_exposure,
@@ -311,7 +318,6 @@ func _push_diagnostics() -> void:
 		"Godot: %s" % Engine.get_version_info().string,
 		"GPU: %s" % RenderingServer.get_video_adapter_name(),
 		"Available backends: %s" % (", ".join(avail_names) if avail_names.size() > 0 else "none"),
-		"MetalFX supported: %s" % ("yes" if MLUpscaler.metalfx_supported() else "no"),
 	]
 	for which: MLUpscaler.Backend in BACKEND_NAMES:
 		lines.append("%s: %s (%s)" % [BACKEND_NAMES[which], MLUpscaler.version(which), _backend_status(which)])
@@ -367,9 +373,14 @@ func _load_scene() -> void:
 		complex.setup(glass_enabled)
 	else:
 		_build_scene()
+	_apply_effects()
 	_apply_scene_time(0.0 if options.shots else sim_time)
 	if upscaler:
 		upscaler.reset_history()
+
+
+func _apply_effects() -> void:
+	camera.attributes = complex.set_effects(effects) if complex else null
 
 
 func _apply_scene_time(t: float) -> void:
@@ -418,6 +429,7 @@ func _relaunch(mode: String, driver: String, force_value: String) -> bool:
 	if force_value != "":
 		args.append("--relaunch=" + force_value)
 	args.append("--glass=" + ("1" if glass_enabled else "hidden"))
+	args.append("--effects=" + (",".join(effects) if effects else "none"))
 	if options.scene != "":
 		args.append("--scene=" + options.scene)
 	if not mask_enabled:
@@ -443,14 +455,6 @@ func _relaunch_with_fsr4_force(mode: String) -> bool:
 	return _relaunch(mode, RenderingServer.get_current_rendering_driver_name(), FSR4_FORCE_MODES[mode])
 
 
-## What draws in the engine's MetalFX modes: below the smallest scale of MetalFX Temporal the engine takes FSR 2.
-func _engine_name() -> String:
-	if options.mode == "metalfx_temporal" and render_viewport.scaling_3d_scale \
-			< RenderingServer.get_rendering_device().limit_get(RenderingDevice.LIMIT_METALFX_TEMPORAL_SCALER_MIN_SCALE) / 1e6:
-		return "FSR 2"
-	return METALFX[options.mode][1]
-
-
 func set_driver(driver: String) -> void:
 	driver = driver.to_lower()
 	if driver == RenderingServer.get_current_rendering_driver_name().to_lower() or options.shots != "" \
@@ -466,7 +470,6 @@ func set_mode(mode: String) -> void:
 	options.mode = mode
 	_latency_samples.clear()
 	upscaler.active = BACKENDS.has(mode)
-	upscaler.use_metalfx = false # it has a mode of its own here, and FSR 3.1 shall be FSR 3.1
 	upscaler.backend = BACKENDS.get(mode, upscaler.backend)
 	render_viewport.scaling_3d_mode = ENGINE_SCALING.get(mode, Viewport.SCALING_3D_MODE_FSR2)
 	render_viewport.scaling_3d_scale = {"native": 1.0, "reference": 2.0}.get(mode, float(options.scale))
@@ -504,6 +507,16 @@ func set_glass(enabled: bool) -> void:
 	glass_enabled = enabled
 	options.glass = "1" if enabled else "hidden"
 	_load_scene()
+	_sync_debug_ui()
+
+
+func set_effect(effect: String, enabled: bool) -> void:
+	if enabled and not (effect in effects):
+		effects.append(effect)
+	elif not enabled:
+		effects.erase(effect)
+	_latency_samples.clear()
+	_apply_effects()
 	_sync_debug_ui()
 
 
@@ -640,14 +653,14 @@ func _process(delta: float) -> void:
 		var win_size := get_window().size
 		var source_scale := render_viewport.scaling_3d_scale
 		var source_size := Vector2i(maxi(roundi(target_size.x * source_scale), 1), maxi(roundi(target_size.y * source_scale), 1))
-		var active_name := _engine_name() if METALFX.has(options.mode) else upscaler.current_name(render_viewport)
+		var active_name := "MetalFX Spatial" if options.mode == "metalfx_spatial" else upscaler.current_name(render_viewport)
 		var upscale_ms := -1.0
 		if _upscale_timer_end:
 			var raw_ms := -1.0
-			if upscaler.is_running(render_viewport):
-				raw_ms = _upscale_timer_end.upscale_ms
-			elif active_name == "FSR 2" or active_name.begins_with("MetalFX"):
+			if active_name == "FSR 2" or active_name.begins_with("MetalFX"): # the engine draws, after the addon's effect
 				raw_ms = _upscale_timer_end.fsr2_ms
+			elif upscaler.is_running(render_viewport):
+				raw_ms = _upscale_timer_end.upscale_ms
 			if raw_ms > 0.0: # 0 = the driver measures no GPU times, as on Metal
 				_latency_samples.append(raw_ms)
 				if _latency_samples.size() > LATENCY_WINDOW:
@@ -713,7 +726,7 @@ func _stress() -> void:
 
 func _shoot(suffix := "") -> String:
 	await RenderingServer.frame_post_draw
-	var name := "%s%s%s%s%s" % [options.mode, "_" + options.scene if options.scene else "", "_glass" + options.glass.trim_prefix("1") if options.glass else "", "_static" if options.static else "", suffix]
+	var name := "%s%s%s%s%s%s" % [options.mode, "_" + options.scene if options.scene else "", "_glass" + options.glass.trim_prefix("1") if options.glass else "", "_effects" if effects else "", "_static" if options.static else "", suffix]
 	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [options.shots, name])
 	return name
 

@@ -1,6 +1,6 @@
 # Godot ML Upscaler
 
-XeSS, FSR 3.1, FSR 4 and DLSS upscaling as a Godot addon: all four on Windows, FSR 3.1 on Linux, MetalFX Temporal on macOS. Where none of them can run, Godot's built-in FSR 2 draws instead.
+XeSS, FSR 3.1, FSR 4 and DLSS upscaling as a Godot addon: all four on Windows, FSR 3.1 on Linux, FSR 3.1 and Godot's MetalFX Temporal on macOS. Where none of them can run, Godot's built-in FSR 2 draws instead.
 
 ![Godot's FSR 2, FSR 3.1, FSR 4, XeSS and a supersampled reference, 720p to 1080p, in motion](demo/comparison.png)
 
@@ -11,8 +11,8 @@ Godot 4.7 or later, Forward+. The same project and script work on every platform
 | | Draws |
 |---|---|
 | Windows x86_64, Vulkan or Direct3D 12 | The chosen backend, else FSR 3.1 |
-| Linux and others | FSR 3.1. Intel, AMD and NVIDIA offer no desktop XeSS, FSR 4 or DLSS library here. |
-| macOS | MetalFX Temporal if Godot supports it on that Mac and at that render scale, else FSR 3.1 |
+| Linux and others | FSR 3.1, whatever you choose. Intel, AMD and NVIDIA offer no desktop XeSS, FSR 4 or DLSS library here. |
+| macOS | MetalFX Temporal or FSR 3.1, as chosen. FSR 3.1 also where Godot does not support MetalFX Temporal on that Mac or at that render scale. |
 
 On Windows, FSR 3.1 comes from AMD's library. Everywhere else, and where the library cannot run, it is AMD's shader source run by Godot, with the same picture quality in the demo scenes and about the same speed. It needs a device with 32-bit atomic operations on images; without them FSR 2 draws.
 
@@ -30,9 +30,9 @@ Clone with submodules (`git clone --recurse-submodules`), open the project once 
 
 ![The storm demo scene](demo/storm.png)
 
-The overlay lets you switch upscalers, render target and source resolution percentages, scenes (`Simple`, `Complex`, `Storm`), transparency mask, FSR auto-exposure, DLSS preset, sharpness, VSync, and fullscreen, while showing upscale GPU latency.
+The overlay lets you switch upscalers, render target and source resolution percentages, scenes (`Simple`, `Complex`, `Storm`), effects of the engine in the last two (bloom, depth of field, SSR, SSIL, auto exposure, volumetric fog), transparency mask, FSR auto-exposure, DLSS preset, sharpness, VSync, and fullscreen, while showing upscale GPU latency.
 
-The overlay lists the upscalers that can run on your system, next to the engine's FSR 2, MetalFX (macOS), bilinear and native for comparison. Keys: `1` to `9` choose a mode by its number in the overlay, `H` toggle overlay, `Space` pause, `.` step one frame, `F11` fullscreen, `F3` performance graphs. Command-line options (`-- --scene=complex`, `-- --scene=storm`, etc.) are listed at the top of `demo/demo.gd`.
+The overlay lists the upscalers that can run on your system, next to the engine's FSR 2, MetalFX Spatial (macOS), bilinear and native for comparison. Keys: `1` to `9` choose a mode by its number in the overlay, `H` toggle overlay, `Space` pause, `.` step one frame, `F11` fullscreen, `F3` performance graphs. Command-line options (`-- --scene=complex`, `-- --scene=storm`, etc.) are listed at the top of `demo/demo.gd`.
 
 ## Setup
 
@@ -46,7 +46,7 @@ func _ready() -> void:
 	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 # required, also for XeSS
 	viewport.scaling_3d_scale = 0.667 # about 0.33 to 1.0
 
-	upscaler.backend = MLUpscaler.Backend.XESS # or FSR3, FSR4, DLSS
+	upscaler.backend = MLUpscaler.Backend.FSR3 # or XESS, FSR4, DLSS, METALFX; leave it out for the system's default
 	upscaler.attach(viewport)
 
 	var compositor := Compositor.new()
@@ -60,10 +60,9 @@ At the start and after a change of backend, resolution or scale, FSR 2 draws for
 
 | | |
 |---|---|
-| `backend` | `XESS` (default), `FSR3`, `FSR4` or `DLSS`. Can change at any time. Outside Windows FSR 3.1 or MetalFX draws whatever you choose. |
+| `backend` | `XESS`, `FSR3`, `FSR4`, `DLSS` or `METALFX`. The default is `METALFX` where it is supported, else `XESS`. Can change at any time. Where the chosen one does not exist, FSR 3.1 draws. On macOS FSR 3.1 has to rebuild the render buffers in every frame, which costs extra GPU time. |
 | `dlss_preset` | DLSS only, default `MLUpscaler.DLSSPreset.DEFAULT` (`0`). Accepts `DLSSPreset` constants (`DEFAULT`, `E`, `F`, `J`, `K`, `L`, `M`) or any positive NGX preset ID so newer `nvngx_dlss.dll` releases can use new presets without updating the addon; unsupported values fall back to `Default`. |
 | `MLUpscaler.dlss_preset_from_name(name)` | Converts `"DEFAULT"`, `"A"`–`"Z"` (case-insensitive), or a numeric string to an NGX preset ID. |
-| `use_metalfx` | macOS only, default `true`. `false` draws with FSR 3.1 instead of MetalFX Temporal, for comparison. With depth of field, camera auto exposure, `CameraAttributesPhysical`, SSR or SSIL, Godot's FSR 2 draws instead. |
 | `active` | `false` switches to Godot's FSR 2. |
 | `transparency_mask` | Reduces trails behind particles and glass. Leave it out of `compositor_effects` if you don't need it; it costs some GPU time. |
 | `fsr_auto_exposure` | FSR 3.1 and 4 only, default `true`. `false` was slightly better in the demo scenes; very bright or dark scenes are untested. |
@@ -78,7 +77,7 @@ At the start and after a change of backend, resolution or scale, FSR 2 draws for
 | `MLUpscaler.version(backend)` | Name and version. |
 | `MLUpscaler.diagnostics()` | Text for a bug report. |
 
-The viewport's `fsr_sharpness` works for FSR 3.1 and 4. XeSS and DLSS have no sharpening. While MetalFX draws, `fsr_auto_exposure`, the two cut options and the transparency mask have no effect.
+The viewport's `fsr_sharpness` works for FSR 3.1 and 4. XeSS, DLSS and MetalFX have no sharpening. While MetalFX draws, `fsr_auto_exposure`, the two cut options and the transparency mask have no effect.
 
 ![Trails behind glass with and without the transparency mask](demo/comparison_mask.png)
 

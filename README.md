@@ -1,0 +1,110 @@
+# Godot ML Upscaler
+
+XeSS, FSR 3.1 and FSR 4 upscaling as a Godot addon: all three on Windows, FSR 3.1 on Linux, MetalFX Temporal on macOS. Where none of them can run, Godot's built-in FSR 2 draws instead.
+
+![Godot's FSR 2, FSR 3.1, FSR 4, XeSS and a supersampled reference, 720p to 1080p, in motion](demo/comparison.png)
+
+## Requirements
+
+Godot 4.7 or later, Forward+. The same project and script work on every platform:
+
+| | Draws |
+|---|---|
+| Windows x86_64, Vulkan or Direct3D 12 | The chosen backend, else FSR 3.1 |
+| Linux and others | FSR 3.1. Intel and AMD offer no XeSS or FSR 4 library for them. |
+| macOS | MetalFX Temporal if Godot supports it on that Mac and at that render scale, else FSR 3.1 |
+
+On Windows, FSR 3.1 comes from AMD's library. Everywhere else, and where the library cannot run, it is AMD's shader source run by Godot, with the same picture quality in the demo scenes and about the same speed. It needs a device with 32-bit atomic operations on images; without them FSR 2 draws.
+
+On Windows:
+
+- XeSS on Vulkan: a graphics driver with `VK_EXT_mutable_descriptor_type`
+- FSR 4: a graphics card AMD supports for it
+
+VR, orthogonal and off-centre cameras are not supported and get FSR 2.
+
+## Setup
+
+Copy `addons/ml_upscaler` into your project and open it once in the editor. Then, in a script:
+
+```gdscript
+var upscaler := MLUpscaler.new()
+
+func _ready() -> void:
+	var viewport := get_viewport()
+	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2 # required, also for XeSS
+	viewport.scaling_3d_scale = 0.667 # about 0.33 to 1.0
+
+	upscaler.backend = MLUpscaler.Backend.XESS # or FSR3, FSR4
+	upscaler.attach(viewport)
+
+	var compositor := Compositor.new()
+	compositor.compositor_effects = [upscaler.transparency_mask, upscaler] # in this order
+	$Camera3D.compositor = compositor
+```
+
+At the start and after a change of backend, resolution or scale, FSR 2 draws for a moment while the upscaler loads.
+
+## Options
+
+| | |
+|---|---|
+| `backend` | `XESS` (default), `FSR3` or `FSR4`. Can change at any time. Outside Windows FSR 3.1 or MetalFX draws whatever you choose. |
+| `active` | `false` switches to Godot's FSR 2. |
+| `transparency_mask` | Reduces trails behind particles and glass. Leave it out of `compositor_effects` if you don't need it; it costs some GPU time. |
+| `fsr_auto_exposure` | FSR 3.1 and 4 only, default `true`. `false` was slightly better in the demo scenes; very bright or dark scenes are untested. |
+| `cut_distance`, `cut_angle` | A camera that moves or turns further than this in one frame counts as a cut. |
+| `reset_history()` | Call it on a camera cut that those two miss. |
+| `is_running(viewport)` | Whether the chosen backend is drawing right now. `false` when another one stands in for it. |
+| `current_name(viewport)` | What draws right now, such as `"XeSS 2.0.2"`, `"FSR 3.1.4"`, `"MetalFX Temporal"` or `"FSR 2"`. |
+| `MLUpscaler.unavailable_reason(backend)` | Why a backend cannot run, or `""`. For `FSR4` the answer is final only a few frames after `backend` is set to it. |
+| `MLUpscaler.version(backend)` | Name and version. |
+| `MLUpscaler.diagnostics()` | Text for a bug report. |
+
+The viewport's `fsr_sharpness` works for FSR 3.1 and 4. XeSS has no sharpening. While MetalFX draws, `fsr_auto_exposure`, the two cut options and the transparency mask have no effect.
+
+![Trails behind glass with and without the transparency mask](demo/comparison_mask.png)
+
+## Which one to use
+
+- **XeSS** has the least noise and flicker, but is softer and takes about half again as long as FSR 3.1.
+- **FSR 3.1** is sharper. After a sudden change of brightness, such as lightning, thin lines keep a faint outline for a moment.
+- **FSR 4** has not been tested on a supported card yet. The first picture on this page and the numbers below come from forcing it to run on an unsupported one.
+
+From the demo scenes, 720p to 1080p:
+
+| | PSNR, street | PSNR, storm | Stray pixels |
+|---|---|---|---|
+| XeSS | 25.8 dB | 29.4 dB | 0.05 % |
+| FSR 4 | 25.4 dB | 29.4 dB | 0.20 % |
+| FSR 3.1 | 24.9 dB | 28.2 dB | 0.15 % |
+| Godot's FSR 2 | 24.4 dB | 26.8 dB | 0.18 % |
+
+PSNR compares with a supersampled reference; higher is better. On a slow GPU the upscaler can cost more time than the lower resolution saves, so measure on your target hardware.
+
+## Known limits
+
+- Fast-moving transparent objects look rougher than the rest, because they have no motion vectors.
+- The addon uses Godot's MetalFX mode, which is otherwise only for Apple systems. A new Godot version may break it; 4.7.2 and 4.8 are tested.
+- On Direct3D 12 the addon hooks the command list inside the game's own process. Overlays, capture tools and anti-cheat software do similar things and have not been tested with it. If the hook is lost, FSR 3.1 as shaders takes over.
+- The addon has not been run on Linux or a Mac yet. The FSR 3.1 shaders and the switch to MetalFX were tested on Windows only.
+- Godot 4.7 prints "No GDExtension library found" at every start on macOS and Linux, and a warning when exporting for them. Both are harmless; 4.8 does not.
+- Exported games have not been tested.
+
+If the game does not start, turn the addon off with the command-line argument `--no-ml-upscaler` or the environment variable `ML_UPSCALER_OFF=1`.
+
+To see on Windows what Linux gets, set the environment variable `ML_UPSCALER_NO_LIBRARY=1`.
+
+## Demo
+
+Run this project. Keys: 1 XeSS, 2 FSR 3.1, 3 FSR 4, 4 FSR 2, 5 bilinear, 6 native. For the larger scenes, add `-- --scene=complex` or `-- --scene=storm` to the command line. The other options are listed at the top of `demo/demo.gd`.
+
+## Building
+
+The DLL is included. To rebuild it, run `addons\ml_upscaler\native\build.bat` with Visual Studio 2022 and the Vulkan SDK installed.
+
+## License
+
+The addon is MIT. It is based on the technique of [godot-fsr-upscaler](https://github.com/W3ltraumaff3/godot-fsr-upscaler) (MIT).
+
+`libxess.dll` is Intel's and may only be distributed unmodified. The four `amd_fidelityfx_*.dll` files and the shaders in `internal/fsr3.glsl` are AMD's, under MIT; the shaders were adapted for Godot in [godotengine/godot#111631](https://github.com/godotengine/godot/pull/111631). Ship `addons/ml_upscaler/licenses/` with your game.

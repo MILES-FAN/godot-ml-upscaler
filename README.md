@@ -32,7 +32,7 @@ Clone with submodules (`git clone --recurse-submodules`), open the project once 
 
 The overlay lets you switch upscalers, render target and source resolution percentages, scenes (`Simple`, `Complex`, `Storm`), transparency mask, FSR auto-exposure, DLSS preset, sharpness, VSync, and fullscreen, while showing upscale GPU latency.
 
-Keys: `1` XeSS, `2` FSR 3.1, `3` FSR 4.1, `4` FSR 4.1 Lite, `5` DLSS, `6` FSR 2, `7` bilinear, `8` native, `H` toggle overlay, `Space` pause, `.` step one frame, `F11` fullscreen, `F3` performance graphs. Command-line options (`-- --scene=complex`, `-- --scene=storm`, etc.) are listed at the top of `demo/demo.gd`.
+The overlay lists the upscalers that can run on your system, next to the engine's FSR 2, bilinear and native for comparison. Keys: `1` to `9` choose a mode by its number in the overlay, `H` toggle overlay, `Space` pause, `.` step one frame, `F11` fullscreen, `F3` performance graphs. Command-line options (`-- --scene=complex`, `-- --scene=storm`, etc.) are listed at the top of `demo/demo.gd`.
 
 ## Setup
 
@@ -71,6 +71,9 @@ At the start and after a change of backend, resolution or scale, FSR 2 draws for
 | `is_running(viewport)` | Whether the chosen backend is drawing right now. `false` when another one stands in for it. |
 | `current_name(viewport)` | What draws right now, such as `"XeSS 2.0.2"`, `"FSR 3.1.4"`, `"MetalFX Temporal"` or `"FSR 2"`. |
 | `MLUpscaler.unavailable_reason(backend)` | Why a backend cannot run, or `""`. For `FSR4` the answer is final only a few frames after `backend` is set to it. |
+| `MLUpscaler.available_backends()` | Returns `Array[Backend]` of backends whose `unavailable_reason()` is `""`. |
+| `MLUpscaler.metalfx_supported()` | Whether Godot's MetalFX Temporal upscaler is supported on this system and renderer. |
+| `probe_backend(backend, callback)` | Probes context creation on a worker thread and calls `callback(ok: bool, message: String)` on the main thread. |
 | `MLUpscaler.version(backend)` | Name and version. |
 | `MLUpscaler.diagnostics()` | Text for a bug report. |
 

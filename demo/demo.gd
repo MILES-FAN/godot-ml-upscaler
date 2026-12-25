@@ -1,7 +1,8 @@
 extends Node3D
-## Shows the upscaler and measures it. Keys: 1 XeSS, 2 FSR 3.1, 3 FSR 4.1, 4 FSR 4.1 Lite, 5 DLSS, 6 FSR 2, 7 bilinear, 8 native,
+## Shows the upscaler and measures it. Keys: 1 to 9 choose a mode as the debug panel numbers them,
 ## H toggle debug panel, Space pause/resume, . step one frame, F11 fullscreen.
-## Modes: xess, fsr3, fsr4, fsr4_lite, dlss, fsr2, bilinear, native, reference.
+## Modes: xess, fsr3, fsr4, fsr4_lite, dlss, fsr2, bilinear, native, reference. Of the addon's own, the panel lists
+## only those that the addon says can run here.
 ## For tests:  godot --path . --fixed-fps 60 -- --mode=xess --scale=0.667 --shots=<folder> [--static] [--frames=300]
 ## --fixedexposure turns off FSR's own exposure. --dlss_preset=K selects a DLSS render preset (0=Default, A-Z or integer ID).
 ## --nomask leaves out the mask for transparent things, --ab turns it on and off within the run and compares the GPU time.
@@ -18,6 +19,12 @@ const BACKENDS := {
 	"fsr4": MLUpscaler.Backend.FSR4,
 	"fsr4_lite": MLUpscaler.Backend.FSR4,
 	"dlss": MLUpscaler.Backend.DLSS,
+}
+const BACKEND_NAMES := {
+	MLUpscaler.Backend.XESS: "XeSS",
+	MLUpscaler.Backend.FSR3: "FSR 3.1",
+	MLUpscaler.Backend.FSR4: "FSR 4",
+	MLUpscaler.Backend.DLSS: "DLSS",
 }
 const FSR4_FORCE_MODES := {
 	"fsr4": "int8",
@@ -95,14 +102,19 @@ var glass_enabled := true
 var mask_enabled := true
 var output_scale := 1.0
 var _initial_fsr4_force := ""
+var _listed: Array[String] = [] # the modes in the debug panel
+var _notices: Dictionary[int, String] = {} # backend -> why it is not in the panel although it was there or was asked for
+var _to_probe: Array[MLUpscaler.Backend] = []
 var gpu_times: Array[float] = []
 var ab_times: Array = [[], []] # GPU time without and with the mask
 
 
 func _ready() -> void:
+	var mode_asked_for := false
 	for arg in OS.get_cmdline_user_args():
 		var parts := arg.trim_prefix("--").split("=", true, 1)
 		options[parts[0]] = parts[1] if parts.size() > 1 else "1"
+		mode_asked_for = mode_asked_for or parts[0] == "mode"
 	_initial_fsr4_force = OS.get_environment("ML_UPSCALER_FSR4_FORCE").to_lower()
 	var vsync_on: bool = (options.shots == "") if options.vsync == "" else (options.vsync != "0")
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_on else DisplayServer.VSYNC_DISABLED)
@@ -127,6 +139,8 @@ func _ready() -> void:
 		_update_render_target_size()
 	_load_scene()
 
+	if not options.shots and not mode_asked_for and not (options.mode in _listed_modes()):
+		options.mode = "fsr3" # nobody asked for XeSS: no need to say that it is missing
 	_add_upscaler()
 	set_mode(options.mode)
 	RenderingServer.viewport_set_measure_render_time(render_viewport.get_viewport_rid(), true)
@@ -135,6 +149,7 @@ func _ready() -> void:
 		print("MLUpscaler: ", "available" if reason == "" else reason)
 	else:
 		_setup_debug_ui()
+		_probe_backends()
 
 
 func _update_render_target_size() -> void:
@@ -189,12 +204,56 @@ func _setup_debug_ui() -> void:
 		debug_menu = (load(DEBUG_MENU_SCENE) as PackedScene).instantiate() as CanvasLayer
 		add_child(debug_menu)
 		debug_menu.style = debug_menu.Style.VISIBLE_DETAILED
-	_sync_debug_ui()
+	_refresh_modes()
 
 
 func _refresh_debug_menu() -> void:
 	if debug_menu and not debug_menu.thread.is_alive():
 		debug_menu.call_deferred(&"update_settings_label")
+
+
+## The modes to offer: the engine's own, and of the addon's upscalers those that it says can run here.
+func _listed_modes() -> Array[String]:
+	var available := MLUpscaler.available_backends()
+	var listed: Array[String] = []
+	for item: Array in DebugUI.MODES:
+		if not BACKENDS.has(item[0]) or BACKENDS[item[0]] in available:
+			listed.append(item[0])
+	return listed
+
+
+## Every frame, as the addon may find out at any time that the card refuses an upscaler. A mode that is not listed cannot
+## stay chosen either: FSR 3.1 takes its place, as it does inside the addon, and the panel says why.
+func _refresh_modes() -> void:
+	var listed := _listed_modes()
+	if listed == _listed:
+		return
+	var gone: Array[String] = [options.mode]
+	gone.append_array(_listed)
+	for mode: String in gone:
+		if BACKENDS.has(mode) and not (mode in listed):
+			var which: MLUpscaler.Backend = BACKENDS[mode]
+			_notices[which] = "%s is unavailable: %s" % [BACKEND_NAMES[which], MLUpscaler.unavailable_reason(which)]
+	_listed = listed
+	if options.mode in listed:
+		_sync_debug_ui()
+	else:
+		set_mode("fsr3" if "fsr3" in listed else "fsr2")
+
+
+## The addon knows that a card refuses an upscaler only once it has tried to make one. Try them now, one after the other,
+## so that the list is right before somebody picks from it. Not the chosen one, which the viewport makes anyway, and not
+## FSR 3.1, which stays in the list as shaders.
+func _probe_backends() -> void:
+	for which: MLUpscaler.Backend in MLUpscaler.available_backends():
+		if which != MLUpscaler.Backend.FSR3 and not (upscaler.active and which == upscaler.backend):
+			_to_probe.append(which)
+	_probe_next()
+
+
+func _probe_next(_ok := true, _message := "") -> void:
+	if not _to_probe.is_empty():
+		upscaler.probe_backend(_to_probe.pop_front(), _probe_next)
 
 
 func _sync_debug_ui() -> void:
@@ -205,6 +264,8 @@ func _sync_debug_ui() -> void:
 	var source_size := Vector2i(maxi(roundi(target_size.x * source_scale), 1), maxi(roundi(target_size.y * source_scale), 1))
 	debug_ui.apply_state({
 		"mode": options.mode,
+		"modes": _listed,
+		"notice": "\n".join(PackedStringArray(_notices.values())),
 		"driver": RenderingServer.get_current_rendering_driver_name().to_lower(),
 		"scene": options.scene,
 		"output_scale": output_scale,
@@ -226,16 +287,19 @@ func _sync_debug_ui() -> void:
 func _push_diagnostics() -> void:
 	if not debug_ui:
 		return
+	var avail_names := PackedStringArray()
+	for b: MLUpscaler.Backend in MLUpscaler.available_backends():
+		avail_names.append(MLUpscaler.Backend.keys()[b])
 	var lines: PackedStringArray = [
 		"Godot: %s" % Engine.get_version_info().string,
 		"GPU: %s" % RenderingServer.get_video_adapter_name(),
-		"XeSS: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.XESS), _backend_status(MLUpscaler.Backend.XESS)],
-		"FSR 3.1: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.FSR3), _backend_status(MLUpscaler.Backend.FSR3)],
-		"FSR 4: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.FSR4), _backend_status(MLUpscaler.Backend.FSR4)],
-		"DLSS: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.DLSS), _backend_status(MLUpscaler.Backend.DLSS)],
-		"",
-		MLUpscaler.diagnostics(),
+		"Available backends: %s" % (", ".join(avail_names) if avail_names.size() > 0 else "none"),
+		"MetalFX supported: %s" % ("yes" if MLUpscaler.metalfx_supported() else "no"),
 	]
+	for which: MLUpscaler.Backend in BACKEND_NAMES:
+		lines.append("%s: %s (%s)" % [BACKEND_NAMES[which], MLUpscaler.version(which), _backend_status(which)])
+	lines.append("")
+	lines.append(MLUpscaler.diagnostics())
 	debug_ui.set_diagnostics_text("\n".join(lines))
 
 
@@ -504,9 +568,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var focus_owner := get_viewport().gui_get_focus_owner()
 	if focus_owner is TextEdit or focus_owner is LineEdit:
 		return
-	var modes := {KEY_1: "xess", KEY_2: "fsr3", KEY_3: "fsr4", KEY_4: "fsr4_lite", KEY_5: "dlss", KEY_6: "fsr2", KEY_7: "bilinear", KEY_8: "native"}
-	if modes.has(event.keycode):
-		set_mode(modes[event.keycode])
+	if event.keycode >= KEY_1 and event.keycode <= KEY_9: # the numbers on the panel's buttons
+		var listed := _listed_modes()
+		if event.keycode - KEY_1 < listed.size():
+			set_mode(listed[event.keycode - KEY_1])
 	elif debug_ui:
 		match event.keycode:
 			KEY_H:
@@ -544,11 +609,11 @@ func _process(delta: float) -> void:
 			particles.restart() # the same particles in every run
 	var viewport := get_viewport()
 	if not options.shots:
+		_refresh_modes()
 		var target_size := _render_target_size()
 		var win_size := get_window().size
 		var source_scale := render_viewport.scaling_3d_scale
 		var source_size := Vector2i(maxi(roundi(target_size.x * source_scale), 1), maxi(roundi(target_size.y * source_scale), 1))
-		var unavailable: String = MLUpscaler.unavailable_reason(BACKENDS[options.mode]) if BACKENDS.has(options.mode) else ""
 		var active_name := upscaler.current_name(render_viewport)
 		var upscale_ms := -1.0
 		if _upscale_timer_end:
@@ -567,7 +632,7 @@ func _process(delta: float) -> void:
 				upscale_ms = total / _latency_samples.size()
 		debug_ui.update_stats(options.mode, active_name, source_size, target_size, win_size,
 				output_scale, source_scale, Engine.get_frames_per_second(), upscale_ms,
-				sim_frame, unavailable)
+				sim_frame)
 		return
 	if options.resize:
 		_stress()

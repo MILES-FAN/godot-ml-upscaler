@@ -20,15 +20,16 @@ signal fullscreen_toggled(enabled: bool)
 signal reset_history_requested
 signal diagnostics_requested
 
+## Every mode there is, in the order of the panel. It shows those of them that apply_state() is given, and numbers them.
 const MODES: Array[Array] = [
-	["xess", "1 XeSS"],
-	["fsr3", "2 FSR 3.1"],
-	["fsr4", "3 FSR 4.1"],
-	["fsr4_lite", "4 FSR 4.1 Lite"],
-	["dlss", "5 DLSS"],
-	["fsr2", "6 FSR 2"],
-	["bilinear", "7 Bilinear"],
-	["native", "8 Native"],
+	["xess", "XeSS"],
+	["fsr3", "FSR 3.1"],
+	["fsr4", "FSR 4.1"],
+	["fsr4_lite", "FSR 4.1 Lite"],
+	["dlss", "DLSS"],
+	["fsr2", "FSR 2"],
+	["bilinear", "Bilinear"],
+	["native", "Native"],
 	["reference", "Reference"],
 ]
 const SCENES: Array[Array] = [
@@ -38,6 +39,11 @@ const SCENES: Array[Array] = [
 ]
 const OUTPUT_PRESETS: Array[float] = [0.5, 0.667, 0.75, 1.0]
 const SCALE_PRESETS: Array[float] = [0.5, 0.58, 0.667, 0.77, 1.0]
+const MODE_TOOLTIPS: Dictionary[String, String] = {
+	"fsr4": "FSR 4.1 (forced INT8). Relaunches demo when switching FSR 4 model.",
+	"fsr4_lite": "FSR 4.1 Lite (forced Lite INT8). Relaunches demo when switching FSR 4 model.",
+	"reference": "Reference (2x + 8x MSAA)",
+}
 const DLSS_PRESETS: Array[Array] = [
 	[0, "Default"],
 	[5, "E (CNN)"],
@@ -55,7 +61,11 @@ var _scroll: ScrollContainer
 var _body: VBoxContainer
 var _status_label: Label
 var _reason_label: Label
+var _mode_title: Label
+var _mode_grid: GridContainer
+var _mode_group := ButtonGroup.new()
 var _mode_buttons: Dictionary[String, Button] = {}
+var _listed_modes: Array = []
 var _driver_buttons: Dictionary[String, Button] = {}
 var _scene_buttons: Dictionary[String, Button] = {}
 var _output_value_label: Label
@@ -68,6 +78,7 @@ var _pause_button: Button
 var _frame_label: Label
 var _mask_check: CheckBox
 var _exposure_check: CheckBox
+var _dlss_row: HBoxContainer
 var _dlss_preset_option: OptionButton
 var _dlss_preset_spin: SpinBox
 var _vsync_check: CheckBox
@@ -115,8 +126,14 @@ func apply_state(state: Dictionary) -> void:
 	var is_paused: bool = state.get("paused", false)
 	var sharpness: float = state.get("sharpness", 0.2)
 
+	var listed: Array = state.get("modes", [])
+	if listed != _listed_modes:
+		_list_modes(listed)
 	for key: String in _mode_buttons:
 		_mode_buttons[key].set_pressed_no_signal(key == mode)
+	var notice: String = state.get("notice", "")
+	_reason_label.text = notice
+	_reason_label.visible = notice != ""
 	var driver: String = state.get("driver", "vulkan")
 	for key: String in _driver_buttons:
 		_driver_buttons[key].set_pressed_no_signal(key == driver)
@@ -158,7 +175,7 @@ func apply_state(state: Dictionary) -> void:
 
 func update_stats(requested: String, active_name: String, source_size: Vector2i, target_size: Vector2i,
 		win_size: Vector2i, output_scale: float, source_scale: float, _fps: int, upscale_ms: float,
-		sim_frame: int, unavailable: String) -> void:
+		sim_frame: int) -> void:
 	var shown := active_name if active_name != "" else requested
 	if upscale_ms >= 0.0:
 		_header_label.text = "%s  |  %dx%d -> %dx%d  |  %.2f ms" % [shown, source_size.x, source_size.y, target_size.x, target_size.y, upscale_ms]
@@ -177,9 +194,6 @@ func update_stats(requested: String, active_name: String, source_size: Vector2i,
 	_output_value_label.text = "%d%% (%dx%d)" % [roundi(output_scale * 100.0), target_size.x, target_size.y]
 	_scale_value_label.text = "%d%% (%dx%d)" % [roundi(source_scale * 100.0), source_size.x, source_size.y]
 	_frame_label.text = "t=%d" % sim_frame
-	_reason_label.visible = unavailable != ""
-	if unavailable != "":
-		_reason_label.text = "Unavailable: %s" % unavailable
 
 
 func set_diagnostics_text(text: String) -> void:
@@ -224,6 +238,7 @@ func _build() -> void:
 
 	_body = VBoxContainer.new()
 	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body.minimum_size_changed.connect(_fit_scroll_height) # the list of modes and the notice come and go
 	_scroll.add_child(_body)
 
 	_status_label = Label.new()
@@ -259,25 +274,32 @@ func _build() -> void:
 
 
 func _build_mode_section() -> void:
-	_body.add_child(_section_label("Mode (Keys 1-8)"))
-	var mode_group := ButtonGroup.new()
-	var mode_grid := GridContainer.new()
-	mode_grid.columns = 3
-	_body.add_child(mode_grid)
+	_mode_title = _section_label("Mode")
+	_body.add_child(_mode_title)
+	_mode_grid = GridContainer.new()
+	_mode_grid.columns = 3
+	_body.add_child(_mode_grid)
+
+
+## One button for each of these modes and no other. The number on a button is the key that chooses it.
+func _list_modes(listed: Array) -> void:
+	_listed_modes = listed.duplicate()
+	for btn: Button in _mode_buttons.values():
+		_mode_grid.remove_child(btn)
+		btn.queue_free()
+	_mode_buttons.clear()
 	for item: Array in MODES:
 		var mode_key: String = item[0]
-		var btn := _make_group_button(item[1], mode_group, mode_selected.emit.bind(mode_key))
+		if not (mode_key in listed):
+			continue
+		var text := "%d %s" % [_mode_buttons.size() + 1, item[1]]
+		var btn := _make_group_button(text, _mode_group, mode_selected.emit.bind(mode_key))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if mode_key == "fsr4":
-			btn.tooltip_text = "FSR 4.1 (forced INT8). Relaunches demo when switching FSR 4 model."
-		elif mode_key == "fsr4_lite":
-			btn.tooltip_text = "FSR 4.1 Lite (forced Lite INT8). Relaunches demo when switching FSR 4 model."
-		elif mode_key == "dlss":
-			btn.tooltip_text = "NVIDIA DLSS (place nvngx_dlss.dll in addons/ml_upscaler/bin/)."
-		elif mode_key == "reference":
-			btn.tooltip_text = "Reference (2x + 8x MSAA)"
-		mode_grid.add_child(btn)
+		btn.tooltip_text = MODE_TOOLTIPS.get(mode_key, "")
+		_mode_grid.add_child(btn)
 		_mode_buttons[mode_key] = btn
+	_mode_title.text = "Mode (Keys 1-%d)" % _mode_buttons.size()
+	_dlss_row.visible = "dlss" in listed
 
 
 func _build_output_resolution_section() -> void:
@@ -384,10 +406,10 @@ func _build_options_section() -> void:
 	_exposure_check = _make_checkbox("FSR Auto Exposure", auto_exposure_toggled.emit)
 	_body.add_child(_exposure_check)
 
-	var dlss_row := HBoxContainer.new()
-	_body.add_child(dlss_row)
+	_dlss_row = HBoxContainer.new()
+	_body.add_child(_dlss_row)
 	var dlss_title := _section_label("DLSS Preset")
-	dlss_row.add_child(dlss_title)
+	_dlss_row.add_child(dlss_title)
 	_dlss_preset_option = OptionButton.new()
 	_dlss_preset_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_dlss_preset_option.focus_mode = Control.FOCUS_NONE
@@ -396,7 +418,7 @@ func _build_options_section() -> void:
 	_dlss_preset_option.item_selected.connect(func(index: int) -> void:
 		dlss_preset_changed.emit(_dlss_preset_option.get_item_id(index))
 	)
-	dlss_row.add_child(_dlss_preset_option)
+	_dlss_row.add_child(_dlss_preset_option)
 	_dlss_preset_spin = SpinBox.new()
 	_dlss_preset_spin.min_value = 0
 	_dlss_preset_spin.max_value = 64
@@ -406,7 +428,7 @@ func _build_options_section() -> void:
 	_dlss_preset_spin.value_changed.connect(func(value: float) -> void:
 		dlss_preset_changed.emit(int(value))
 	)
-	dlss_row.add_child(_dlss_preset_spin)
+	_dlss_row.add_child(_dlss_preset_spin)
 
 	_vsync_check = _make_checkbox("VSync", vsync_toggled.emit)
 	_body.add_child(_vsync_check)

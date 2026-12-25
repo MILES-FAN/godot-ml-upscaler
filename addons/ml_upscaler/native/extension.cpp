@@ -11,6 +11,8 @@
 
 wchar_t g_dir[MAX_PATH] = L"";
 bool g_d3d12 = false;
+void *g_device_handle = nullptr;
+void *g_physical_handle = nullptr;
 static bool g_on = false; // not switched off for this start
 static char g_error[400] = "";
 static char g_report[4096] = "";
@@ -60,7 +62,7 @@ static const struct {
 	char ret; // i = int, s = String
 } METHODS[METHOD_COUNT] = {
 	{ "version", "i", 's' }, // (kind) of the library, "" = not usable
-	{ "device_ready", "i", 'i' }, // (1 = Direct3D 12, 0 = Vulkan), before all others -> 0 = for nothing, 1 = for FSR, 2 = for XeSS too
+	{ "device_ready", "iii", 'i' }, // (1 = Direct3D 12, 0 = Vulkan, logical device or 0, physical device or 0) -> 0 = none, 1 = FSR, 2 = XeSS too
 	{ "create_context", "b", 'i' }, // (ContextRequest) -> handle or a negative number
 	{ "context_fits", "iiiii", 'i' }, // (handle, render size, output size)
 	{ "retire_context", "i", 'i' },
@@ -89,6 +91,12 @@ static int64_t run(int method, const int64_t *i, GDExtensionConstTypePtr bytes, 
 			break;
 		case DEVICE_READY:
 			g_d3d12 = i[0] != 0;
+			if (i[1] != 0) {
+				g_device_handle = (void *)(uintptr_t)i[1];
+			}
+			if (i[2] != 0) {
+				g_physical_handle = (void *)(uintptr_t)i[2];
+			}
 			return !g_on ? DEVICE_NONE : g_d3d12 ? DEVICE_XESS : layer_any_device();
 		case CREATE: {
 			ContextRequest request;

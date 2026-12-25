@@ -3,11 +3,12 @@
 entry_symbol = "ml_upscaler_init"
 compatibility_minimum = "4.7"
 reloadable = false
-include_tags = ["windows.x86_64"]
+include_tags = ["windows.x86_64", "macos"]
 
 [libraries]
 
 windows.x86_64 = "res://addons/ml_upscaler/bin/ml_upscaler.dll"
+macos = "res://addons/ml_upscaler/bin/libml_upscaler.dylib"
 
 [dependencies]
 

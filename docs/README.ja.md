@@ -85,6 +85,8 @@ func _ready() -> void:
 
 Godot は MetalFX に透明オブジェクトの情報を渡さず、シャープ化もしない。そのため雨などのパーティクルが数フレーム分にじむ。`backend = METALFX` なら、アドオンが両方を補う。`fsr_auto_exposure` は MetalFX では無効。
 
+Godot 4.7 は、フレームごとのピクセル内オフセットも誤った値で MetalFX に渡すため（[godot#125680](https://github.com/godotengine/godot/pull/125680)、4.8 で修正済み）、静止画でもぼやける。macOS ではアドオン付属の小さなネイティブライブラリーがこれを正す。storm シーンの静止画（720p から 1080p）で、PSNR は 29.9 dB から 33.8 dB に上がる。環境変数 `ML_UPSCALER_KEEP_JITTER=1` を設定すると、修正前の画と比べられる。
+
 ![ガラス越しの残像を、透明マスクの有無で比較](../demo/comparison_mask.png)
 
 ## どれを選ぶか
@@ -110,7 +112,7 @@ PSNR はスーパーサンプリングの参照画像との比較で、高いほ
 - 本来は Apple 専用の、Godot の MetalFX モードを利用している。Godot の更新で動かなくなる可能性がある。動作確認済みは 4.7.2 と 4.8。
 - Direct3D 12 では、ゲームのプロセス内でコマンドリストをフックする。オーバーレイ、キャプチャーツール、アンチチートも似た仕組みを使うが、併用は未検証。フックが外れたら、シェーダー版の FSR 3.1 に切り替わる。
 - Linux と macOS は、Windows ほどテストできていない。
-- macOS と Linux の Godot 4.7 は、起動のたびに「No GDExtension library found」と出力する。この 2 つ向けにエクスポートするときも警告が出るが、どちらも無害。4.8 では出ない。
+- Linux の Godot 4.7 は、起動のたびに「No GDExtension library found」と出力する。Linux 向けにエクスポートするときも警告が出るが、どちらも無害。4.8 では出ない。
 - Windows 向けのエクスポート：アドオンの DLL は Godot がゲームの `.exe` と同じフォルダーに置く。そこから動かさないこと。`nvngx_dlss.dll` は対象外なので、DLSS を使うなら自分で同じフォルダーに入れる。なくてもゲームは動き、DLSS は FSR 3.1 に切り替わる。
 - Apple シリコンの Mac 向けのエクスポート：プロジェクト設定 `rendering/textures/vram_compression/import_etc2_astc` を有効にする。
 
@@ -120,7 +122,7 @@ Linux での見え方を Windows で確かめるには、環境変数 `ML_UPSCAL
 
 ## ビルド
 
-ビルド済みの DLL を同梱している。自分でビルドする場合は、Visual Studio 2022 と Vulkan SDK を入れて `addons\ml_upscaler\native\build.bat` を実行する。
+ビルド済みの DLL を同梱している。自分でビルドする場合は、Visual Studio 2022 と Vulkan SDK を入れて `addons\ml_upscaler\native\build.bat` を実行する。macOS 用のライブラリーも同梱しており、Apple のコマンドラインツールがあれば `native/build_macos.sh` でビルドし直せる。
 
 ## ライセンス
 

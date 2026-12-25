@@ -85,6 +85,8 @@ The viewport's `fsr_sharpness` works for FSR 3.1, FSR 4 and MetalFX: 0 is the sh
 
 Godot gives MetalFX no information about transparent things and does not sharpen its picture, so rain and other particles blur over several frames. With `backend = METALFX` the addon adds both. `fsr_auto_exposure` has no effect on MetalFX.
 
+Godot 4.7 also tells MetalFX the wrong offset within the pixel for each frame ([godot#125680](https://github.com/godotengine/godot/pull/125680), fixed in 4.8), so that even a still picture gets softer. On macOS a small library of the addon corrects it: 33.8 instead of 29.9 dB PSNR in the storm scene standing still, 720p to 1080p. Set the environment variable `ML_UPSCALER_KEEP_JITTER=1` to see the difference.
+
 ![Trails behind glass with and without the transparency mask](demo/comparison_mask.png)
 
 ## Which one to use
@@ -110,7 +112,7 @@ PSNR compares with a supersampled reference; higher is better. On a slow GPU the
 - The addon uses Godot's MetalFX mode, which is otherwise only for Apple systems. A new Godot version may break it; 4.7.2 and 4.8 are tested.
 - On Direct3D 12 the addon hooks the command list inside the game's own process. Overlays, capture tools and anti-cheat software do similar things and have not been tested with it. If the hook is lost, FSR 3.1 as shaders takes over.
 - On Linux and macOS the addon has been tested much less than on Windows.
-- Godot 4.7 prints "No GDExtension library found" at every start on macOS and Linux, and a warning when exporting for them. Both are harmless; 4.8 does not.
+- Godot 4.7 prints "No GDExtension library found" at every start on Linux, and a warning when exporting for it. Both are harmless; 4.8 does not.
 - Exporting for Windows: Godot puts the addon's DLLs beside the game's `.exe`, and they have to stay there. `nvngx_dlss.dll` is not among them. For DLSS, place it beside the `.exe` yourself; without it the game runs, and FSR 3.1 takes the place of DLSS.
 - Exporting for macOS on Apple silicon needs the project setting `rendering/textures/vram_compression/import_etc2_astc`.
 
@@ -120,7 +122,7 @@ To see on Windows what Linux gets, set the environment variable `ML_UPSCALER_NO_
 
 ## Building
 
-The DLL is included. To rebuild it, run `addons\ml_upscaler\native\build.bat` with Visual Studio 2022 and the Vulkan SDK installed.
+The DLL is included. To rebuild it, run `addons\ml_upscaler\native\build.bat` with Visual Studio 2022 and the Vulkan SDK installed. The library for macOS is included too; `native/build_macos.sh` rebuilds it with Apple's command line tools.
 
 ## License
 

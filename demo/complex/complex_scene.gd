@@ -1086,7 +1086,9 @@ func _build_transparents() -> void:
 	# Water on the street.
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(26, 4.6)
-	_clear(plane, _shader_material(WATER, {&"noise": _texture(noise.duplicate())}, true), Vector3(0, 0.012, 4.85))
+	var water := _shader_material(WATER, {&"noise": _texture(noise.duplicate())}, true)
+	water.render_priority = -1 # nothing transparent is below it; sorted by distance it would cover the steam
+	_clear(plane, water, Vector3(0, 0.012, 4.85))
 	# The hologram: a bowl of noodles with chopsticks.
 	hologram = Node3D.new()
 	hologram.position = Vector3(0.9, 4.95, 1.4)

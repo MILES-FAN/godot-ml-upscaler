@@ -403,10 +403,9 @@ func _needs_fsr4_relaunch(mode: String) -> bool:
 
 
 func _relaunch(mode: String, driver: String, force_value: String) -> bool:
-	var args: PackedStringArray = [
-		"--path", ProjectSettings.globalize_path("res://"),
-		"--rendering-driver", driver,
-	]
+	var args: PackedStringArray = ["--rendering-driver", driver]
+	if OS.has_feature("editor"): # an exported demo finds its files by itself
+		args.append_array(["--path", ProjectSettings.globalize_path("res://")])
 	var wmode := DisplayServer.window_get_mode()
 	if wmode == DisplayServer.WINDOW_MODE_FULLSCREEN or wmode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
 		args.append("--fullscreen")

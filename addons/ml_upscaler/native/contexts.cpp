@@ -2,8 +2,8 @@
 // Contexts and jobs, the same for every upscaling library.
 #include "ml_upscaler.h"
 
-static const Backend *const BACKENDS[] = { &XESS, &FSR3, &FSR4 }; // order also in internal/bridge.gd
-static const int KINDS = 3, MAX_CONTEXTS = 16, JOB_SLOTS = 32, RETIRE_FRAMES = 8, MISSED_MAX = 60;
+static const Backend *const BACKENDS[] = { &XESS, &FSR3, &FSR4, &DLSS }; // order also in internal/bridge.gd
+static const int KINDS = 4, MAX_CONTEXTS = 16, JOB_SLOTS = 32, RETIRE_FRAMES = 8, MISSED_MAX = 60;
 static Context g_contexts[MAX_CONTEXTS];
 static struct {
 	Job job;
@@ -102,6 +102,14 @@ void backend_drop_all(void *device) {
 			destroy(c);
 		}
 	}
+	if (device) {
+		if (g_d3d12) {
+			d3d12_wait_idle();
+		} else {
+			layer_wait_idle((VkDevice)device);
+		}
+	}
+	dlss_shutdown(device);
 }
 
 int64_t backend_queue(int64_t handle, const Job &job) {

@@ -1,7 +1,7 @@
 extends Node3D
-## Shows the upscaler and measures it. Keys: 1 XeSS, 2 FSR 3.1, 3 FSR 4.1, 4 FSR 4.1 Lite, 5 FSR 2, 6 bilinear, 7 native,
+## Shows the upscaler and measures it. Keys: 1 XeSS, 2 FSR 3.1, 3 FSR 4.1, 4 FSR 4.1 Lite, 5 DLSS, 6 FSR 2, 7 bilinear, 8 native,
 ## H toggle debug panel, Space pause/resume, . step one frame, F11 fullscreen.
-## Modes: xess, fsr3, fsr4, fsr4_lite, fsr2, bilinear, native, reference.
+## Modes: xess, fsr3, fsr4, fsr4_lite, dlss, fsr2, bilinear, native, reference.
 ## For tests:  godot --path . --fixed-fps 60 -- --mode=xess --scale=0.667 --shots=<folder> [--static] [--frames=300]
 ## --fixedexposure turns off FSR's own exposure.
 ## --nomask leaves out the mask for transparent things, --ab turns it on and off within the run and compares the GPU time.
@@ -17,6 +17,7 @@ const BACKENDS := {
 	"fsr3": MLUpscaler.Backend.FSR3,
 	"fsr4": MLUpscaler.Backend.FSR4,
 	"fsr4_lite": MLUpscaler.Backend.FSR4,
+	"dlss": MLUpscaler.Backend.DLSS,
 }
 const FSR4_FORCE_MODES := {
 	"fsr4": "int8",
@@ -168,6 +169,7 @@ func _setup_debug_ui() -> void:
 	debug_ui = DebugUI.new()
 	add_child(debug_ui)
 	debug_ui.mode_selected.connect(set_mode)
+	debug_ui.driver_selected.connect(set_driver)
 	debug_ui.output_scale_changed.connect(set_output_scale)
 	debug_ui.scale_changed.connect(set_scale_value)
 	debug_ui.scene_selected.connect(set_scene)
@@ -202,6 +204,7 @@ func _sync_debug_ui() -> void:
 	var source_size := Vector2i(maxi(roundi(target_size.x * source_scale), 1), maxi(roundi(target_size.y * source_scale), 1))
 	debug_ui.apply_state({
 		"mode": options.mode,
+		"driver": RenderingServer.get_current_rendering_driver_name().to_lower(),
 		"scene": options.scene,
 		"output_scale": output_scale,
 		"target_size": target_size,
@@ -227,6 +230,7 @@ func _push_diagnostics() -> void:
 		"XeSS: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.XESS), _backend_status(MLUpscaler.Backend.XESS)],
 		"FSR 3.1: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.FSR3), _backend_status(MLUpscaler.Backend.FSR3)],
 		"FSR 4: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.FSR4), _backend_status(MLUpscaler.Backend.FSR4)],
+		"DLSS: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.DLSS), _backend_status(MLUpscaler.Backend.DLSS)],
 		"",
 		MLUpscaler.diagnostics(),
 	]
@@ -302,11 +306,10 @@ func _needs_fsr4_relaunch(mode: String) -> bool:
 	return true
 
 
-func _relaunch_with_fsr4_force(mode: String) -> bool:
-	var want: String = FSR4_FORCE_MODES[mode]
+func _relaunch(mode: String, driver: String, force_value: String) -> bool:
 	var args: PackedStringArray = [
 		"--path", ProjectSettings.globalize_path("res://"),
-		"--rendering-driver", RenderingServer.get_current_rendering_driver_name(),
+		"--rendering-driver", driver,
 	]
 	var wmode := DisplayServer.window_get_mode()
 	if wmode == DisplayServer.WINDOW_MODE_FULLSCREEN or wmode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
@@ -327,7 +330,8 @@ func _relaunch_with_fsr4_force(mode: String) -> bool:
 	args.append("--frame=%d" % sim_frame)
 	args.append("--sharpness=%.2f" % (render_viewport.fsr_sharpness if render_viewport else 0.2))
 	args.append("--vsync=%d" % (0 if DisplayServer.window_get_vsync_mode() == DisplayServer.VSYNC_DISABLED else 1))
-	args.append("--relaunch=" + want)
+	if force_value != "":
+		args.append("--relaunch=" + force_value)
 	args.append("--glass=" + ("1" if glass_enabled else "hidden"))
 	if options.scene != "":
 		args.append("--scene=" + options.scene)
@@ -337,12 +341,26 @@ func _relaunch_with_fsr4_force(mode: String) -> bool:
 		args.append("--fixedexposure")
 	if paused:
 		args.append("--static")
-	OS.set_environment("ML_UPSCALER_FSR4_FORCE", want)
+	if force_value != "":
+		OS.set_environment("ML_UPSCALER_FSR4_FORCE", force_value)
 	var pid := OS.create_process(OS.get_executable_path(), args)
 	if pid != -1:
 		get_tree().quit()
 		return true
 	return false
+
+
+func _relaunch_with_fsr4_force(mode: String) -> bool:
+	return _relaunch(mode, RenderingServer.get_current_rendering_driver_name(), FSR4_FORCE_MODES[mode])
+
+
+func set_driver(driver: String) -> void:
+	driver = driver.to_lower()
+	if driver == RenderingServer.get_current_rendering_driver_name().to_lower() or options.shots != "" \
+			or DisplayServer.get_name() == "headless" or not (driver in ["vulkan", "d3d12"]):
+		_sync_debug_ui()
+		return
+	_relaunch(options.mode, driver, _initial_fsr4_force)
 
 
 func set_mode(mode: String) -> void:
@@ -468,7 +486,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if get_viewport().gui_get_focus_owner() is TextEdit:
 		return
-	var modes := {KEY_1: "xess", KEY_2: "fsr3", KEY_3: "fsr4", KEY_4: "fsr4_lite", KEY_5: "fsr2", KEY_6: "bilinear", KEY_7: "native"}
+	var modes := {KEY_1: "xess", KEY_2: "fsr3", KEY_3: "fsr4", KEY_4: "fsr4_lite", KEY_5: "dlss", KEY_6: "fsr2", KEY_7: "bilinear", KEY_8: "native"}
 	if modes.has(event.keycode):
 		set_mode(modes[event.keycode])
 	elif debug_ui:

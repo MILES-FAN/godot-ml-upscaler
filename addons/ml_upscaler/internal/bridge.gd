@@ -2,13 +2,13 @@
 extends RefCounted
 ## All calls into the native library, and what is known about each backend. Nothing here needs an instance.
 
-enum Backend { XESS, FSR3, FSR4 } # order of BACKENDS in contexts.cpp
+enum Backend { XESS, FSR3, FSR4, DLSS } # order of BACKENDS in contexts.cpp
 
 const NATIVE := &"MLUpscalerNative"
 const NOT_LOOKED_YET := "?"
 const UNSUPPORTED := -5 # from create_context: not on this card, whatever the size
 
-static var _reasons: Array[String] = [NOT_LOOKED_YET, NOT_LOOKED_YET, NOT_LOOKED_YET] # why a backend cannot run, "" = it can
+static var _reasons: Array[String] = [NOT_LOOKED_YET, NOT_LOOKED_YET, NOT_LOOKED_YET, NOT_LOOKED_YET] # why a backend cannot run, "" = it can
 
 
 ## One frame's work for an upscaler, in render pixels, milliseconds and radians.
@@ -81,14 +81,15 @@ static func _is_d3d12() -> bool: # the only other driver with Forward+ on Window
 static func version(which: Backend) -> String:
 	if unavailable_reason(which) != "":
 		return ""
-	return ("XeSS " if which == Backend.XESS else "FSR ") + _native(&"version", [which])
+	var prefix := "XeSS " if which == Backend.XESS else ("DLSS " if which == Backend.DLSS else "FSR ")
+	return prefix + _native(&"version", [which])
 
 
 static func diagnostics() -> String:
 	if not ClassDB.class_exists(NATIVE):
 		return unavailable_reason(Backend.XESS)
-	return "XeSS: %s\nFSR 3.1: %s\nFSR 4: %s\n%s%s" % [unavailable_reason(Backend.XESS), unavailable_reason(Backend.FSR3),
-			unavailable_reason(Backend.FSR4), _native(&"report"), last_error()]
+	return "XeSS: %s\nFSR 3.1: %s\nFSR 4: %s\nDLSS: %s\n%s%s" % [unavailable_reason(Backend.XESS), unavailable_reason(Backend.FSR3),
+			unavailable_reason(Backend.FSR4), unavailable_reason(Backend.DLSS), _native(&"report"), last_error()]
 
 
 static func last_error() -> String:

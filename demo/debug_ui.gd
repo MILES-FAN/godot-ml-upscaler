@@ -3,6 +3,7 @@ extends CanvasLayer
 ## Plain debug overlay for the upscaler demo. Emits signals up; receives state snapshots down.
 
 signal mode_selected(mode: String)
+signal driver_selected(driver: String)
 signal output_scale_changed(output_scale: float)
 signal scale_changed(scale_value: float)
 signal scene_selected(scene_name: String)
@@ -23,8 +24,11 @@ const MODES: Array[Array] = [
 	["fsr3", "2 FSR 3.1"],
 	["fsr4", "3 FSR 4.1"],
 	["fsr4_lite", "4 FSR 4.1 Lite"],
-	["fsr2", "5 FSR 2"],
-	["bilinear", "6 Bilinear"],
+	["dlss", "5 DLSS"],
+	["fsr2", "6 FSR 2"],
+	["bilinear", "7 Bilinear"],
+	["native", "8 Native"],
+	["reference", "Reference"],
 ]
 const SCENES: Array[Array] = [
 	["", "Simple"],
@@ -42,6 +46,7 @@ var _body: VBoxContainer
 var _status_label: Label
 var _reason_label: Label
 var _mode_buttons: Dictionary[String, Button] = {}
+var _driver_buttons: Dictionary[String, Button] = {}
 var _scene_buttons: Dictionary[String, Button] = {}
 var _output_value_label: Label
 var _output_slider: HSlider
@@ -100,6 +105,9 @@ func apply_state(state: Dictionary) -> void:
 
 	for key: String in _mode_buttons:
 		_mode_buttons[key].set_pressed_no_signal(key == mode)
+	var driver: String = state.get("driver", "vulkan")
+	for key: String in _driver_buttons:
+		_driver_buttons[key].set_pressed_no_signal(key == driver)
 	for key: String in _scene_buttons:
 		_scene_buttons[key].set_pressed_no_signal(key == scene)
 
@@ -228,7 +236,7 @@ func _build() -> void:
 
 
 func _build_mode_section() -> void:
-	_body.add_child(_section_label("Mode (Keys 1-7)"))
+	_body.add_child(_section_label("Mode (Keys 1-8)"))
 	var mode_group := ButtonGroup.new()
 	var mode_grid := GridContainer.new()
 	mode_grid.columns = 3
@@ -241,20 +249,12 @@ func _build_mode_section() -> void:
 			btn.tooltip_text = "FSR 4.1 (forced INT8). Relaunches demo when switching FSR 4 model."
 		elif mode_key == "fsr4_lite":
 			btn.tooltip_text = "FSR 4.1 Lite (forced Lite INT8). Relaunches demo when switching FSR 4 model."
+		elif mode_key == "dlss":
+			btn.tooltip_text = "NVIDIA DLSS (place nvngx_dlss.dll in addons/ml_upscaler/bin/)."
+		elif mode_key == "reference":
+			btn.tooltip_text = "Reference (2x + 8x MSAA)"
 		mode_grid.add_child(btn)
 		_mode_buttons[mode_key] = btn
-
-	var bottom_row := HBoxContainer.new()
-	_body.add_child(bottom_row)
-	var native_btn := _make_group_button("7 Native", mode_group, mode_selected.emit.bind("native"))
-	native_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bottom_row.add_child(native_btn)
-	_mode_buttons["native"] = native_btn
-
-	var ref_btn := _make_group_button("Reference (2x + 8x)", mode_group, mode_selected.emit.bind("reference"))
-	ref_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bottom_row.add_child(ref_btn)
-	_mode_buttons["reference"] = ref_btn
 
 
 func _build_output_resolution_section() -> void:
@@ -341,6 +341,20 @@ func _build_scene_section() -> void:
 
 func _build_options_section() -> void:
 	_body.add_child(_section_label("Options"))
+	var driver_title := _section_label("Renderer (Relaunches)")
+	_body.add_child(driver_title)
+	var driver_group := ButtonGroup.new()
+	var driver_row := HBoxContainer.new()
+	_body.add_child(driver_row)
+	for item: Array in [["vulkan", "Vulkan"], ["d3d12", "Direct3D 12"]]:
+		var driver_key: String = item[0]
+		var btn := _make_group_button(item[1], driver_group, driver_selected.emit.bind(driver_key))
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if driver_key == "d3d12" and not OS.has_feature("windows"):
+			btn.disabled = true
+		driver_row.add_child(btn)
+		_driver_buttons[driver_key] = btn
+
 	_mask_check = _make_checkbox("Transparency Mask", mask_toggled.emit)
 	_body.add_child(_mask_check)
 

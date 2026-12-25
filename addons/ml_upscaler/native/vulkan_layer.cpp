@@ -229,6 +229,10 @@ static VkResult create_extended(const Instance *inst, PFN_vkCreateDevice next, V
 	const int WANTED = sizeof(wanted) / sizeof(wanted[0]);
 	const bool use[] = { true, add(VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME), true, add(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME),
 		add(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME), true, add(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME), add(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME), true };
+	// DLSS extensions (no-op on drivers that do not expose them).
+	add("VK_NVX_binary_import");
+	add("VK_NVX_image_view_handle");
+	add("VK_KHR_push_descriptor");
 
 	auto in_chain = [&](VkStructureType type) {
 		for (const VkBaseInStructure *s = (const VkBaseInStructure *)info->pNext; s; s = s->pNext) {

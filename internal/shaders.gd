@@ -135,6 +135,25 @@ void main() {
 }
 """
 
+## The engine's debanding, see Passes.dither: less than one step of an 8-bit picture, in the engine's own fixed pattern. The engine adds
+## it after tonemapping. Here comes before that, so the step is as large as it would be for a picture shown as it is.
+const DITHER := """
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(rgba16f, set = 0, binding = 0) uniform restrict image2D picture;
+
+void main() {
+	ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(px, imageSize(picture)))) {
+		return;
+	}
+	vec4 color = imageLoad(picture, px);
+	vec3 noise = fract(vec3(dot(vec2(171.0, 231.0), vec2(px) + 0.5)) / vec3(103.0, 71.0, 97.0)) - 0.5;
+	vec3 step_size = max(2.2749 * pow(max(color.rgb, vec3(0.0)), vec3(0.58333)), vec3(1.0 / 12.92)) / 255.0; // of sRGB, in linear light
+	imageStore(picture, px, vec4(max(color.rgb + noise * step_size, vec3(0.0)), color.a));
+}
+"""
+
 const MASK := """
 #version 450
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;

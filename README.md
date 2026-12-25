@@ -122,3 +122,5 @@ The addon is MIT. It is based on the technique of [godot-fsr-upscaler](https://g
 `libxess.dll` is Intel's and may only be distributed unmodified. The four `amd_fidelityfx_*.dll` files and the shaders in `internal/fsr3.glsl` are AMD's, under MIT; the shaders were adapted for Godot in [godotengine/godot#111631](https://github.com/godotengine/godot/pull/111631). Ship `addons/ml_upscaler/licenses/` with your game.
 
 `nvngx_dlss.dll` is NVIDIA's and is not included in this repository. Users must download it from the NVIDIA DLSS SDK and comply with NVIDIA's license terms when shipping it.
+
+AI disclosure: parts of the code and documentation were written with the help of AI tools.

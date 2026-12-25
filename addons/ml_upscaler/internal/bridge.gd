@@ -3,6 +3,7 @@ extends RefCounted
 ## All calls into the native library, and what is known about each backend. Nothing here needs an instance.
 
 enum Backend { XESS, FSR3, FSR4, DLSS } # order of BACKENDS in contexts.cpp
+enum DLSSPreset { DEFAULT = 0, E = 5, F = 6, J = 10, K = 11, L = 12, M = 13 } # NVSDK_NGX_DLSS_Hint_Render_Preset
 
 const NATIVE := &"MLUpscalerNative"
 const NOT_LOOKED_YET := "?"
@@ -114,7 +115,7 @@ static func create_context(request: PackedByteArray) -> int:
 
 
 ## struct ContextRequest in ml_upscaler.h. [param sizes]: render size, then output size.
-static func pack_request(rd: RenderingDevice, sizes: Vector4i, which: Backend, fixed_exposure: bool) -> PackedByteArray:
+static func pack_request(rd: RenderingDevice, sizes: Vector4i, which: Backend, fixed_exposure: bool, dlss_preset: int = 0) -> PackedByteArray:
 	var request := StreamPeerBuffer.new()
 	var first := RenderingDevice.DRIVER_RESOURCE_COMMAND_QUEUE if _is_d3d12() else RenderingDevice.DRIVER_RESOURCE_TOPMOST_OBJECT
 	for resource in [first, RenderingDevice.DRIVER_RESOURCE_PHYSICAL_DEVICE,
@@ -124,6 +125,7 @@ static func pack_request(rd: RenderingDevice, sizes: Vector4i, which: Backend, f
 		request.put_u32(sizes[i])
 	request.put_u32(which)
 	request.put_u32(1 if fixed_exposure else 0)
+	request.put_u32(maxi(dlss_preset, 0))
 	return request.data_array
 
 

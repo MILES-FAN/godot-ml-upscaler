@@ -13,6 +13,7 @@ signal step_requested(frames: int)
 signal reset_frame_requested
 signal mask_toggled(enabled: bool)
 signal auto_exposure_toggled(enabled: bool)
+signal dlss_preset_changed(preset: int)
 signal sharpness_changed(value: float)
 signal vsync_toggled(enabled: bool)
 signal fullscreen_toggled(enabled: bool)
@@ -37,6 +38,15 @@ const SCENES: Array[Array] = [
 ]
 const OUTPUT_PRESETS: Array[float] = [0.5, 0.667, 0.75, 1.0]
 const SCALE_PRESETS: Array[float] = [0.5, 0.58, 0.667, 0.77, 1.0]
+const DLSS_PRESETS: Array[Array] = [
+	[0, "Default"],
+	[5, "E (CNN)"],
+	[6, "F (CNN)"],
+	[10, "J (Transformer)"],
+	[11, "K (Transformer)"],
+	[12, "L (Ultra Perf)"],
+	[13, "M (Perf)"],
+]
 
 var _header_label: Label
 var _toggle_button: Button
@@ -58,6 +68,8 @@ var _pause_button: Button
 var _frame_label: Label
 var _mask_check: CheckBox
 var _exposure_check: CheckBox
+var _dlss_preset_option: OptionButton
+var _dlss_preset_spin: SpinBox
 var _vsync_check: CheckBox
 var _fullscreen_check: CheckBox
 var _sharpness_value_label: Label
@@ -127,6 +139,17 @@ func apply_state(state: Dictionary) -> void:
 	_pause_button.text = "Resume [Space]" if is_paused else "Pause [Space]"
 	_mask_check.set_pressed_no_signal(state.get("mask", true))
 	_exposure_check.set_pressed_no_signal(state.get("auto_exposure", true))
+	var dlss_preset: int = state.get("dlss_preset", 0)
+	var is_dlss := mode == "dlss"
+	_dlss_preset_option.disabled = not is_dlss
+	_dlss_preset_spin.editable = is_dlss
+	_dlss_preset_spin.set_value_no_signal(dlss_preset)
+	var preset_idx := _dlss_preset_option.get_item_index(dlss_preset)
+	if preset_idx >= 0:
+		_dlss_preset_option.select(preset_idx)
+	else:
+		_dlss_preset_option.select(-1)
+		_dlss_preset_option.text = "Custom (%d)" % dlss_preset
 	_vsync_check.set_pressed_no_signal(state.get("vsync", true))
 	_fullscreen_check.set_pressed_no_signal(state.get("fullscreen", false))
 	_sharpness_slider.set_value_no_signal(sharpness)
@@ -360,6 +383,30 @@ func _build_options_section() -> void:
 
 	_exposure_check = _make_checkbox("FSR Auto Exposure", auto_exposure_toggled.emit)
 	_body.add_child(_exposure_check)
+
+	var dlss_row := HBoxContainer.new()
+	_body.add_child(dlss_row)
+	var dlss_title := _section_label("DLSS Preset")
+	dlss_row.add_child(dlss_title)
+	_dlss_preset_option = OptionButton.new()
+	_dlss_preset_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_dlss_preset_option.focus_mode = Control.FOCUS_NONE
+	for item: Array in DLSS_PRESETS:
+		_dlss_preset_option.add_item(item[1], item[0])
+	_dlss_preset_option.item_selected.connect(func(index: int) -> void:
+		dlss_preset_changed.emit(_dlss_preset_option.get_item_id(index))
+	)
+	dlss_row.add_child(_dlss_preset_option)
+	_dlss_preset_spin = SpinBox.new()
+	_dlss_preset_spin.min_value = 0
+	_dlss_preset_spin.max_value = 64
+	_dlss_preset_spin.step = 1
+	_dlss_preset_spin.custom_minimum_size = Vector2(64, 0)
+	_dlss_preset_spin.tooltip_text = "Raw NGX preset ID (0=Default, 1-26=A-Z)"
+	_dlss_preset_spin.value_changed.connect(func(value: float) -> void:
+		dlss_preset_changed.emit(int(value))
+	)
+	dlss_row.add_child(_dlss_preset_spin)
 
 	_vsync_check = _make_checkbox("VSync", vsync_toggled.emit)
 	_body.add_child(_vsync_check)

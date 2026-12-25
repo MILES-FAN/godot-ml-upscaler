@@ -22,6 +22,7 @@ class Wish:
 	var backend := NONE # NONE = the engine shall draw
 	var metalfx := false # the engine draws, and with MetalFX, whose mode looks like ours
 	var fixed_exposure := false
+	var dlss_preset := 0
 	var mip_bias := 0.0
 	var anisotropy := 0
 	var delta := 0.0
@@ -44,6 +45,7 @@ var context := 0 # the library's
 var fsr3: Fsr3 # without a library
 var backend := NONE
 var _fixed_exposure := false
+var _dlss_preset := 0
 var _sizes := Vector4i.ZERO # render and output size
 var _sizes_since := 0
 var _refused_sizes := Vector4i.ZERO
@@ -68,10 +70,11 @@ func begin_frame(new_wish: Wish, passes: Passes) -> void:
 		running = false
 		_retire()
 		return
-	if wish.backend != NONE and _task < 0 and (backend != wish.backend or _fixed_exposure != wish.fixed_exposure):
+	if wish.backend != NONE and _task < 0 and (backend != wish.backend or _fixed_exposure != wish.fixed_exposure or _dlss_preset != wish.dlss_preset):
 		_retire()
 		backend = wish.backend
 		_fixed_exposure = wish.fixed_exposure
+		_dlss_preset = wish.dlss_preset
 		_refused_sizes = Vector4i.ZERO
 	var buffers := _get_buffers()
 	if buffers == null:
@@ -147,7 +150,7 @@ func _has_upscaler(buffers: RenderSceneBuffersRD, passes: Passes) -> bool:
 			_refuse("FSR cannot upscale %dx%d to %dx%d" % [size.x, size.y, target.x, target.y])
 		return fsr3 != null
 	_task_result = []
-	_task = WorkerThreadPool.add_task(_create_context.bind(Bridge.pack_request(passes.rd, sizes, backend as Bridge.Backend, _fixed_exposure),
+	_task = WorkerThreadPool.add_task(_create_context.bind(Bridge.pack_request(passes.rd, sizes, backend as Bridge.Backend, _fixed_exposure, _dlss_preset),
 			_task_result), false, "upscaler context")
 	return false
 

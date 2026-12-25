@@ -3,7 +3,7 @@ extends Node3D
 ## H toggle debug panel, Space pause/resume, . step one frame, F11 fullscreen.
 ## Modes: xess, fsr3, fsr4, fsr4_lite, dlss, fsr2, bilinear, native, reference.
 ## For tests:  godot --path . --fixed-fps 60 -- --mode=xess --scale=0.667 --shots=<folder> [--static] [--frames=300]
-## --fixedexposure turns off FSR's own exposure.
+## --fixedexposure turns off FSR's own exposure. --dlss_preset=K selects a DLSS render preset (0=Default, A-Z or integer ID).
 ## --nomask leaves out the mask for transparent things, --ab turns it on and off within the run and compares the GPU time.
 ## --scene=complex shows a rainy street corner full of glass, leaves, wires and particles in place of the simple scene,
 ## --scene=storm a ship in a thunderstorm. --every=30 saves a picture of each of the last 30 frames.
@@ -85,7 +85,7 @@ var debug_menu: CanvasLayer
 var options := {
 	"mode": "xess", "scale": "0.667", "outscale": "1.0", "frames": "300", "shots": "", "static": "",
 	"resize": "", "glass": "", "nomask": "", "ab": "", "scene": "", "every": "", "fixedexposure": "",
-	"frame": "", "sharpness": "", "vsync": "", "relaunch": "",
+	"dlss_preset": "", "frame": "", "sharpness": "", "vsync": "", "relaunch": "",
 }
 var frame := 0
 var sim_time := 0.0
@@ -179,6 +179,7 @@ func _setup_debug_ui() -> void:
 	debug_ui.reset_frame_requested.connect(reset_frame)
 	debug_ui.mask_toggled.connect(set_transparency_mask)
 	debug_ui.auto_exposure_toggled.connect(set_fsr_auto_exposure)
+	debug_ui.dlss_preset_changed.connect(set_dlss_preset)
 	debug_ui.sharpness_changed.connect(set_fsr_sharpness)
 	debug_ui.vsync_toggled.connect(set_vsync)
 	debug_ui.fullscreen_toggled.connect(set_fullscreen)
@@ -214,6 +215,7 @@ func _sync_debug_ui() -> void:
 		"paused": paused,
 		"mask": mask_enabled,
 		"auto_exposure": upscaler.fsr_auto_exposure,
+		"dlss_preset": upscaler.dlss_preset if upscaler else 0,
 		"vsync": DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
 		"fullscreen": _is_fullscreen(),
 		"sharpness": render_viewport.fsr_sharpness,
@@ -246,6 +248,8 @@ static func _backend_status(which: MLUpscaler.Backend) -> String:
 func _add_upscaler() -> void:
 	upscaler = MLUpscaler.new()
 	upscaler.fsr_auto_exposure = not options.fixedexposure
+	if options.dlss_preset != "":
+		upscaler.dlss_preset = MLUpscaler.dlss_preset_from_name(options.dlss_preset)
 	upscaler.transparency_mask.enabled = mask_enabled
 	upscaler.attach(render_viewport)
 	var compositor := Compositor.new()
@@ -339,6 +343,10 @@ func _relaunch(mode: String, driver: String, force_value: String) -> bool:
 		args.append("--nomask")
 	if (upscaler and not upscaler.fsr_auto_exposure) or (upscaler == null and options.fixedexposure != ""):
 		args.append("--fixedexposure")
+	if upscaler and upscaler.dlss_preset > 0:
+		args.append("--dlss_preset=%d" % upscaler.dlss_preset)
+	elif upscaler == null and options.dlss_preset != "":
+		args.append("--dlss_preset=" + options.dlss_preset)
 	if paused:
 		args.append("--static")
 	if force_value != "":
@@ -453,6 +461,15 @@ func set_fsr_auto_exposure(enabled: bool) -> void:
 	_sync_debug_ui()
 
 
+func set_dlss_preset(preset: int) -> void:
+	var clamped := maxi(preset, 0)
+	options.dlss_preset = str(clamped) if clamped > 0 else ""
+	_latency_samples.clear()
+	if upscaler:
+		upscaler.dlss_preset = clamped
+	_sync_debug_ui()
+
+
 func set_fsr_sharpness(value: float) -> void:
 	render_viewport.fsr_sharpness = clampf(value, 0.0, 2.0)
 	_sync_debug_ui()
@@ -484,7 +501,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
 		return
-	if get_viewport().gui_get_focus_owner() is TextEdit:
+	var focus_owner := get_viewport().gui_get_focus_owner()
+	if focus_owner is TextEdit or focus_owner is LineEdit:
 		return
 	var modes := {KEY_1: "xess", KEY_2: "fsr3", KEY_3: "fsr4", KEY_4: "fsr4_lite", KEY_5: "dlss", KEY_6: "fsr2", KEY_7: "bilinear", KEY_8: "native"}
 	if modes.has(event.keycode):

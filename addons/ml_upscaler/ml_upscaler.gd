@@ -23,10 +23,14 @@ const _TransparencyMask := preload("internal/transparency_mask.gd")
 const _View := preload("internal/view.gd")
 
 const Backend = _Bridge.Backend
+const DLSSPreset = _Bridge.DLSSPreset
 
 ## Which upscaler draws. Where it cannot run, FSR 3.1 takes its place. FSR 4 runs only on the cards AMD's library takes it
 ## on, see [method unavailable_reason]. May change at any time, the engine's FSR 2 fills the gap of a few frames.
 var backend := Backend.XESS
+## DLSS only: NGX render preset hint (0 = Default). Known values are listed in [constant DLSSPreset]. Any positive integer
+## is passed through unchanged so newer DLSS DLLs can use new presets; unsupported values fall back to Default inside NGX.
+var dlss_preset: int = DLSSPreset.DEFAULT
 ## Both FSR, not XeSS. On = it measures how bright the picture is, as AMD advises. Off = it takes the colours as they are,
 ## which can look a little better when the scene is lit so that it needs no exposure correction. May change at any time.
 var fsr_auto_exposure := true
@@ -61,6 +65,20 @@ static func version(which: Backend) -> String:
 ## Text for a log or a bug report.
 static func diagnostics() -> String:
 	return "%s\nFSR 3.1 as shaders: %s" % [_Bridge.diagnostics(), _Fsr3.unavailable_reason()]
+
+
+## Converts "DEFAULT", a preset letter ("A"-"Z", case-insensitive), or a non-negative integer string to an NGX preset ID.
+static func dlss_preset_from_name(preset_name: String) -> int:
+	var s := preset_name.strip_edges().to_upper()
+	if s == "" or s == "DEFAULT":
+		return 0
+	if s.length() == 1:
+		var code := s.unicode_at(0)
+		if code >= 65 and code <= 90:
+			return code - 64
+	if s.is_valid_int():
+		return maxi(s.to_int(), 0)
+	return 0
 
 
 ## Upscale this viewport. The effect must be in the compositor its camera or world uses.
@@ -174,6 +192,7 @@ func _wish_for(viewport: Viewport) -> _View.Wish:
 			and viewport.scaling_3d_scale <= 1.0:
 		wish.backend = _choose_backend()
 	wish.fixed_exposure = (wish.backend == Backend.FSR3 or wish.backend == Backend.FSR4) and not fsr_auto_exposure
+	wish.dlss_preset = maxi(dlss_preset, 0) if wish.backend == Backend.DLSS else 0
 	wish.mip_bias = log(viewport.scaling_3d_scale) / log(2.0) + viewport.texture_mipmap_bias # as the engine does for FSR 2
 	wish.anisotropy = viewport.anisotropic_filtering_level
 	wish.delta = viewport.get_process_delta_time()

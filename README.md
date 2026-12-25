@@ -30,7 +30,7 @@ Clone with submodules (`git clone --recurse-submodules`), open the project once 
 
 ![The storm demo scene](demo/storm.png)
 
-The overlay lets you switch upscalers, render target and source resolution percentages, scenes (`Simple`, `Complex`, `Storm`), transparency mask, FSR auto-exposure, sharpness, VSync, and fullscreen, while showing upscale GPU latency.
+The overlay lets you switch upscalers, render target and source resolution percentages, scenes (`Simple`, `Complex`, `Storm`), transparency mask, FSR auto-exposure, DLSS preset, sharpness, VSync, and fullscreen, while showing upscale GPU latency.
 
 Keys: `1` XeSS, `2` FSR 3.1, `3` FSR 4.1, `4` FSR 4.1 Lite, `5` DLSS, `6` FSR 2, `7` bilinear, `8` native, `H` toggle overlay, `Space` pause, `.` step one frame, `F11` fullscreen, `F3` performance graphs. Command-line options (`-- --scene=complex`, `-- --scene=storm`, etc.) are listed at the top of `demo/demo.gd`.
 
@@ -61,6 +61,8 @@ At the start and after a change of backend, resolution or scale, FSR 2 draws for
 | | |
 |---|---|
 | `backend` | `XESS` (default), `FSR3`, `FSR4` or `DLSS`. Can change at any time. Outside Windows FSR 3.1 or MetalFX draws whatever you choose. |
+| `dlss_preset` | DLSS only, default `MLUpscaler.DLSSPreset.DEFAULT` (`0`). Accepts `DLSSPreset` constants (`DEFAULT`, `E`, `F`, `J`, `K`, `L`, `M`) or any positive NGX preset ID so newer `nvngx_dlss.dll` releases can use new presets without updating the addon; unsupported values fall back to `Default`. |
+| `MLUpscaler.dlss_preset_from_name(name)` | Converts `"DEFAULT"`, `"A"`–`"Z"` (case-insensitive), or a numeric string to an NGX preset ID. |
 | `active` | `false` switches to Godot's FSR 2. |
 | `transparency_mask` | Reduces trails behind particles and glass. Leave it out of `compositor_effects` if you don't need it; it costs some GPU time. |
 | `fsr_auto_exposure` | FSR 3.1 and 4 only, default `true`. `false` was slightly better in the demo scenes; very bright or dark scenes are untested. |

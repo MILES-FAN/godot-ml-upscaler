@@ -1,0 +1,21 @@
+[configuration]
+
+entry_symbol = "ml_upscaler_init"
+compatibility_minimum = "4.7"
+reloadable = false
+include_tags = ["windows.x86_64"]
+
+[libraries]
+
+windows.x86_64 = "res://addons/ml_upscaler/bin/ml_upscaler.dll"
+
+[dependencies]
+
+windows.x86_64 = {
+	"res://addons/ml_upscaler/bin/libxess.dll": "",
+	"res://addons/ml_upscaler/bin/amd_fidelityfx_loader_vk.dll": "",
+	"res://addons/ml_upscaler/bin/amd_fidelityfx_upscaler_vk.dll": "",
+	"res://addons/ml_upscaler/bin/amd_fidelityfx_loader_dx12.dll": "",
+	"res://addons/ml_upscaler/bin/amd_fidelityfx_upscaler_dx12.dll": "",
+	"res://addons/ml_upscaler/bin/ml_upscaler_layer.json": ""
+}

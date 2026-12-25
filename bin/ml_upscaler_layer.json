@@ -1,0 +1,11 @@
+{
+	"file_format_version": "1.2.0",
+	"layer": {
+		"name": "VK_LAYER_GODOT_ml_upscaler",
+		"type": "GLOBAL",
+		"library_path": ".\\ml_upscaler.dll",
+		"api_version": "1.4.0",
+		"implementation_version": "1",
+		"description": "Lets stock Godot run Intel XeSS (part of the ml_upscaler addon)"
+	}
+}

@@ -49,6 +49,8 @@ static const uint32_t MARKER[4] = { 0x584d4c55u, 0x9e3779b9u, 0x7f4a7c15u, 0xc2b
 extern wchar_t g_dir[MAX_PATH]; // folder of this DLL with trailing backslash, empty = path too long
 
 extern bool g_d3d12; // Godot draws with Direct3D 12 on this start, else with Vulkan
+extern void *g_device_handle; // VkDevice or ID3D12Device * when reported by GDScript
+extern void *g_physical_handle; // VkPhysicalDevice or IDXGIAdapter * when reported by GDScript
 
 void set_error(const char *format, ...);
 void report(const char *format, ...);

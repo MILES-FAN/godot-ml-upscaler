@@ -67,12 +67,25 @@ static func _find_reason(which: Backend) -> String:
 		return "the native library is not loaded"
 	if RenderingServer.get_current_rendering_method() != "forward_plus":
 		return "needs the Forward+ renderer"
-	var device: int = _native(&"device_ready", [1 if _is_d3d12() else 0]) # 0 = for none, 1 = for FSR alone
+	# With the device AMD's library says at once whether this card gets FSR 4. Only the render thread may ask for it.
+	var handles: Array[int] = [0, 0]
+	var rd := RenderingServer.get_rendering_device()
+	if rd and RenderingServer.is_on_render_thread():
+		_read_device(rd, handles)
+	elif rd and OS.get_thread_caller_id() == OS.get_main_thread_id():
+		RenderingServer.call_on_render_thread(_read_device.bind(rd, handles))
+		RenderingServer.force_sync()
+	var device: int = _native(&"device_ready", [1 if _is_d3d12() else 0, handles[0], handles[1]]) # 0 = for none, 1 = for FSR alone
 	if device == 0 or (device == 1 and which == Backend.XESS):
 		return "switched off, or no device with the features needed: see diagnostics()"
 	if _native(&"version", [which]) == "":
 		return last_error()
 	return ""
+
+
+static func _read_device(rd: RenderingDevice, handles: Array[int]) -> void:
+	handles[0] = rd.get_driver_resource(RenderingDevice.DRIVER_RESOURCE_LOGICAL_DEVICE, RID(), 0)
+	handles[1] = rd.get_driver_resource(RenderingDevice.DRIVER_RESOURCE_PHYSICAL_DEVICE, RID(), 0)
 
 
 static func _is_d3d12() -> bool: # the only other driver with Forward+ on Windows is Vulkan

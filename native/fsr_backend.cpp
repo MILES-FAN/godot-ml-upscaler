@@ -94,6 +94,7 @@ static struct {
 } ffx;
 static PFN_vkGetDeviceProcAddr g_proc = nullptr;
 static char g_version[2][32] = {}; // of 3.1 and of 4
+static char g_fsr4_error[256] = "";
 static const char *g_forced = ""; // see fsr_force.cpp
 static bool g_tried = false;
 static bool g_crashed = false;
@@ -156,11 +157,56 @@ static void load() {
 		set_error("amd_fidelityfx_loader_%ls.dll lacks a function", api);
 		return;
 	}
-	strcpy_s(g_version[0], "3.1");
-	strcpy_s(g_version[1], "4");
+	const bool have_dev = g_d3d12 ? (g_device_handle != nullptr) : (g_device_handle != nullptr && g_physical_handle != nullptr);
+	if (!have_dev) {
+		strcpy_s(g_version[0], "3.1");
+		strcpy_s(g_version[1], "4");
+		return;
+	}
+	DeviceInfo device = { (VkDevice)g_device_handle, (VkPhysicalDevice)g_physical_handle, g_proc };
+	uint64_t ids[16] = {}, count = 0;
+	const char *names[16] = {};
+	GetVersions list = { { TYPE_GET_VERSIONS, nullptr }, EFFECT_UPSCALE, g_d3d12 ? g_device_handle : &device, &count, nullptr, nullptr };
+	int r = guarded(FSR3, [&] { return (int)ffx.query(nullptr, &list.h); });
+	if (r == 0 && count > 0) {
+		count = count > 16 ? 16 : count;
+		list.ids = ids;
+		list.names = names;
+		r = guarded(FSR3, [&] { return (int)ffx.query(nullptr, &list.h); });
+	}
+	if (r != 0) {
+		strcpy_s(g_version[0], "3.1");
+		snprintf(g_fsr4_error, sizeof(g_fsr4_error), "AMD's library offers no FSR 4 for this card, only nothing (code %d)", r);
+		return;
+	}
+	int pick3 = -1, pick4 = -1;
+	for (int i = 0; i < (int)count && i < 16; i++) {
+		if (pick3 < 0 && names[i] && strncmp(names[i], "3.1.", 4) == 0) {
+			pick3 = i;
+		}
+		if (pick4 < 0 && names[i] && strncmp(names[i], "4.", 2) == 0) {
+			pick4 = i;
+		}
+	}
+	if (pick3 >= 0) {
+		snprintf(g_version[0], sizeof(g_version[0]), "%s", names[pick3]);
+	}
+	if (pick4 >= 0) {
+		snprintf(g_version[1], sizeof(g_version[1]), g_forced[0] ? "%s, %s" : "%s", names[pick4], g_forced);
+	} else {
+		std::string offered;
+		for (int i = 0; i < (int)count && i < 16; i++) {
+			offered += offered.empty() ? "" : ", ";
+			offered += names[i] ? names[i] : "?";
+		}
+		snprintf(g_fsr4_error, sizeof(g_fsr4_error), "AMD's library offers no FSR 4 for this card, only %s (code %d)", offered.empty() ? "nothing" : offered.c_str(), r);
+	}
 }
-template <int I> static const char *version() { // "3.1" and "4" until a context tells the rest
+template <int I> static const char *version() {
 	load();
+	if (I == 1 && !g_version[1][0] && g_fsr4_error[0]) {
+		set_error("%s", g_fsr4_error);
+	}
 	return g_version[I];
 }
 
@@ -225,6 +271,9 @@ static bool create(const ContextRequest &rq, Context &c) {
 	if (r != 0 || !c.library) {
 		if (!g_crashed) {
 			set_error("ffxCreateContext returned %d", r);
+			if (which == 1 && g_forced[0]) {
+				c.unsupported = true;
+			}
 		}
 		return false;
 	}

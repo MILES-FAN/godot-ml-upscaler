@@ -45,6 +45,7 @@ var cut_angle := deg_to_rad(40.0)
 
 var _passes := _Passes.new()
 var _views: Array[_View] = []
+var _probe_tasks: Array[int] = [] # main thread only
 var _ours := false # at least one of the backends can run
 
 
@@ -62,9 +63,77 @@ static func version(which: Backend) -> String:
 	return _Bridge.version(which)
 
 
+## Whether Godot's MetalFX Temporal upscaler is supported on this system and renderer.
+static func metalfx_supported() -> bool:
+	return _MetalFX.supported()
+
+
+## Backends whose [method unavailable_reason] is currently empty. Note that hardware-only checks (such as FSR 4 card
+## support or DLSS on non-RTX cards) are finalized only after context creation or [method probe_backend].
+static func available_backends() -> Array[Backend]:
+	var result: Array[Backend] = []
+	for which: Backend in Backend.values():
+		if unavailable_reason(which) == "":
+			result.append(which)
+	return result
+
+
 ## Text for a log or a bug report.
 static func diagnostics() -> String:
 	return "%s\nFSR 3.1 as shaders: %s" % [_Bridge.diagnostics(), _Fsr3.unavailable_reason()]
+
+
+## Probes whether [param which] can create a context on this GPU without switching the viewport to it.
+## Calls [param on_done](ok: bool, message: String) on the main thread when finished.
+func probe_backend(which: Backend, on_done: Callable = Callable()) -> void:
+	var reason := unavailable_reason(which)
+	if reason != "":
+		if on_done.is_valid():
+			on_done.call_deferred(false, reason)
+		return
+	if which == Backend.FSR3 and _Bridge.unavailable_reason(which) != "":
+		if on_done.is_valid():
+			on_done.call_deferred(true, "available")
+		return
+	RenderingServer.call_on_render_thread(_start_probe.bind(which, on_done))
+
+
+func _start_probe(which: Backend, on_done: Callable) -> void:
+	var keep := self
+	if keep == null:
+		return
+	if _passes.rd == null:
+		if on_done.is_valid():
+			on_done.call_deferred(false, "rendering device is not ready")
+		return
+	var request := _Bridge.pack_request(_passes.rd, Vector4i(640, 360, 1280, 720), which, false)
+	var task_id := WorkerThreadPool.add_task(MLUpscaler._run_probe_task.bind(which, request, on_done), false, "upscaler probe")
+	_register_probe_task.call_deferred(task_id)
+
+
+func _register_probe_task(task_id: int) -> void:
+	var pending: Array[int] = []
+	for id: int in _probe_tasks:
+		if WorkerThreadPool.is_task_completed(id):
+			WorkerThreadPool.wait_for_task_completion(id)
+		else:
+			pending.append(id)
+	pending.append(task_id)
+	_probe_tasks = pending
+
+
+static func _run_probe_task(which: Backend, request: PackedByteArray, on_done: Callable) -> void:
+	var handle := _Bridge.create_context(request)
+	if handle > 0:
+		_Bridge.retire_context(handle)
+		if on_done.is_valid():
+			on_done.call_deferred(true, "available")
+		return
+	var err := _Bridge.last_error()
+	if handle == _Bridge.UNSUPPORTED:
+		_Bridge.give_up.call_deferred(which)
+	if on_done.is_valid():
+		on_done.call_deferred(false, err)
 
 
 ## Converts "DEFAULT", a preset letter ("A"-"Z", case-insensitive), or a non-negative integer string to an NGX preset ID.
@@ -146,6 +215,9 @@ func _notification(what: int) -> void:
 	# This object is gone by the time the render thread gets there: static functions only, with all they need bound.
 	if OS.get_thread_caller_id() == OS.get_main_thread_id():
 		RenderingServer.force_sync() # with a separate render thread a callback of this object may be running
+		for task_id: int in _probe_tasks:
+			WorkerThreadPool.wait_for_task_completion(task_id)
+		_probe_tasks.clear()
 		MLUpscaler._release_between_frames(_views, _passes)
 	else: # a callback held the last reference: the frame it belongs to still needs its buffers
 		MLUpscaler._release_between_frames.call_deferred(_views, _passes)

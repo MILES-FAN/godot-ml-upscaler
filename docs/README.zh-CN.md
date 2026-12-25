@@ -85,6 +85,8 @@ func _ready() -> void:
 
 Godot 没有向 MetalFX 提供透明物体的信息，也不会对输出做锐化，因此雨等粒子会在多帧之间糊在一起。使用 `backend = METALFX` 时，插件会补上这两点。`fsr_auto_exposure` 对 MetalFX 无效。
 
+Godot 4.7 告诉 MetalFX 的每帧像素内偏移也是错的（[godot#125680](https://github.com/godotengine/godot/pull/125680)，4.8 已修复），连静止画面都会变糊。在 macOS 上，插件自带的一个小型原生库会纠正它：storm 场景静止时，720p 放大到 1080p 的 PSNR 从 29.9 dB 提高到 33.8 dB。设置环境变量 `ML_UPSCALER_KEEP_JITTER=1` 可以对比纠正前的画面。
+
 ![玻璃后方的拖影：使用与不使用透明遮罩的对比](../demo/comparison_mask.png)
 
 ## 如何选择
@@ -110,7 +112,7 @@ PSNR 以超采样画面为参考，越高越好。在性能较低的 GPU 上，�
 - 插件利用了 Godot 原本仅供苹果系统使用的 MetalFX 模式，未来的 Godot 版本可能导致其失效。目前已测试 4.7.2 和 4.8。
 - 在 Direct3D 12 下，插件会在游戏自身的进程内挂钩（hook）命令列表。游戏内覆盖层、截帧工具和反作弊软件也有类似行为，尚未测试与它们的兼容性。挂钩失效时会回退到着色器版 FSR 3.1。
 - Linux 和 macOS 上的测试远少于 Windows。
-- 在 macOS 和 Linux 上，Godot 4.7 每次启动都会输出 “No GDExtension library found”，导出到这两个系统时也会出现警告。两者均无影响，4.8 中不会出现。
+- 在 Linux 上，Godot 4.7 每次启动都会输出 “No GDExtension library found”，导出到 Linux 时也会出现警告。两者均无影响，4.8 中不会出现。
 - 导出到 Windows：Godot 会把插件的 DLL 放到游戏 `.exe` 所在的文件夹，请勿移动。其中不包括 `nvngx_dlss.dll`，如需使用 DLSS，请自行将它放到同一文件夹；缺少该文件时游戏仍可运行，DLSS 会回退到 FSR 3.1。
 - 导出到搭载 Apple 芯片的 Mac：需要启用项目设置 `rendering/textures/vram_compression/import_etc2_astc`。
 
@@ -120,7 +122,7 @@ PSNR 以超采样画面为参考，越高越好。在性能较低的 GPU 上，�
 
 ## 编译
 
-仓库中已包含编译好的 DLL。如需重新编译，请安装 Visual Studio 2022 和 Vulkan SDK，然后运行 `addons\ml_upscaler\native\build.bat`。
+仓库中已包含编译好的 DLL。如需重新编译，请安装 Visual Studio 2022 和 Vulkan SDK，然后运行 `addons\ml_upscaler\native\build.bat`。macOS 的库也已包含，安装 Apple 命令行工具后可用 `native/build_macos.sh` 重新编译。
 
 ## 许可
 

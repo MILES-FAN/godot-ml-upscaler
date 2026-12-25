@@ -152,9 +152,11 @@ func _flash(age: int) -> float:
 	return rest if rest > 0.004 else 0.0
 
 
+const CAMERA_SHAKE := 0.25 # keeps handheld and thunder shake gentle
+
 ## The camera stands on the deck, so it has the ship's motion and that of the hands on top.
 func camera_transform(t: int) -> Transform3D:
-	var s := smoothstep(0.0, 12.0, t)
+	var s := smoothstep(0.0, 12.0, t) * CAMERA_SHAKE
 	var yaw := 0.05 * sin(t * 0.067 + 0.3) + 0.034 * sin(t * 0.171 + 1.1) + 0.007 * sin(t * 0.43)
 	var pitch := 0.03 * sin(t * 0.083 + 0.9) + 0.024 * sin(t * 0.213) + 0.006 * sin(t * 0.47 + 2.0)
 	var roll := 0.03 * sin(t * 0.059 + 2.0) + 0.01 * sin(t * 0.19)
@@ -165,8 +167,11 @@ func camera_transform(t: int) -> Transform3D:
 			pitch += 0.021 * kick * sin(age * 0.52)
 			yaw += 0.013 * kick * sin(age * 0.41)
 	var sway := Vector3(0.05 * sin(t * 0.049), 0.035 * sin(t * 0.12) + 0.01 * sin(t * 0.37), 0.05 * sin(t * 0.061 + 1.0))
-	var hand := Transform3D(Basis.from_euler(Vector3(0.02 + pitch * s, -0.27 + yaw * s, roll * s)), Vector3(0.95, 1.78, 5.6) + sway * s)
-	return _ship_transform(t) * hand
+	var ship_at := _ship_transform(t)
+	var hand_basis := Basis.from_euler(Vector3(0.02 + pitch * s, -0.27 + yaw * s, roll * s))
+	var stabilized_basis := Basis.IDENTITY.slerp(ship_at.basis.orthonormalized(), 0.35) * hand_basis
+	var cam_pos := ship_at * (Vector3(0.95, 1.78, 5.6) + sway * s)
+	return Transform3D(stabilized_basis, cam_pos)
 
 
 ## Nothing is simulated: rain, splashes and spray are computed from t in shaders.
@@ -194,10 +199,10 @@ func _ship_transform(t: int) -> Transform3D:
 	var stern := _sea_height(Vector2(0, 5), t)
 	var port := _sea_height(Vector2(-2.5, -2), t)
 	var starboard := _sea_height(Vector2(2.5, -2), t)
-	var pitch := 0.75 * atan2(bow - stern, 13.0)
-	var roll := 0.55 * atan2(starboard - port, 5.0) + 0.05 * sin(t * 0.023)
-	var y := 1.85 + 0.16 * (bow + stern + port + starboard)
-	return Transform3D(Basis.from_euler(Vector3(pitch, 0.02 * sin(t * 0.013), roll)), Vector3(0.25 * sin(t * 0.017), y, 0))
+	var pitch := 0.40 * atan2(bow - stern, 13.0)
+	var roll := 0.28 * atan2(starboard - port, 5.0) + 0.025 * sin(t * 0.023)
+	var y := 1.85 + 0.10 * (bow + stern + port + starboard)
+	return Transform3D(Basis.from_euler(Vector3(pitch, 0.02 * sin(t * 0.013), roll)), Vector3(0.12 * sin(t * 0.017), y, 0))
 
 
 func _half_width(z: float) -> float:

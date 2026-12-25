@@ -57,6 +57,8 @@ var _sharpness_value_label: Label
 var _sharpness_slider: HSlider
 var _diag_fold: FoldableContainer
 var _diag_text: TextEdit
+var _current_scene := ""
+var _storm_dialog: ConfirmationDialog
 
 
 func _ready() -> void:
@@ -86,6 +88,7 @@ func _fit_scroll_height() -> void:
 func apply_state(state: Dictionary) -> void:
 	var mode: String = state.get("mode", "xess")
 	var scene: String = state.get("scene", "")
+	_current_scene = scene
 	var output_scale: float = state.get("output_scale", 1.0)
 	var target_size: Vector2i = state.get("target_size", Vector2i.ZERO)
 	var source_size: Vector2i = state.get("source_size", Vector2i.ZERO)
@@ -206,6 +209,15 @@ func _build() -> void:
 	_build_options_section()
 	_build_diagnostics_section()
 
+	_storm_dialog = ConfirmationDialog.new()
+	_storm_dialog.title = "Motion Warning"
+	_storm_dialog.dialog_text = "The Storm scene has continuous ship and camera motion.\nOpen Storm scene?"
+	_storm_dialog.ok_button_text = "Open Storm"
+	_storm_dialog.cancel_button_text = "Cancel"
+	_storm_dialog.confirmed.connect(_on_storm_confirmed)
+	_storm_dialog.canceled.connect(_on_storm_canceled)
+	margin.add_child(_storm_dialog)
+
 
 func _build_mode_section() -> void:
 	_body.add_child(_section_label("Mode (Keys 1-7)"))
@@ -297,7 +309,7 @@ func _build_scene_section() -> void:
 	_body.add_child(scene_row)
 	for item: Array in SCENES:
 		var scene_key: String = item[0]
-		var btn := _make_group_button(item[1], scene_group, scene_selected.emit.bind(scene_key))
+		var btn := _make_group_button(item[1], scene_group, _on_scene_button_pressed.bind(scene_key))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		scene_row.add_child(btn)
 		_scene_buttons[scene_key] = btn
@@ -377,6 +389,29 @@ func _build_diagnostics_section() -> void:
 	var copy_btn := _make_button("Copy", _on_copy_diagnostics)
 	copy_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions.add_child(copy_btn)
+
+
+func _on_scene_button_pressed(scene_key: String) -> void:
+	if scene_key == _current_scene:
+		return
+	if scene_key == "storm":
+		_restore_scene_buttons()
+		_storm_dialog.popup_centered()
+		return
+	scene_selected.emit(scene_key)
+
+
+func _on_storm_confirmed() -> void:
+	scene_selected.emit("storm")
+
+
+func _on_storm_canceled() -> void:
+	_restore_scene_buttons()
+
+
+func _restore_scene_buttons() -> void:
+	for key: String in _scene_buttons:
+		_scene_buttons[key].set_pressed_no_signal(key == _current_scene)
 
 
 func _on_diagnostics_folding_changed(is_folded: bool) -> void:

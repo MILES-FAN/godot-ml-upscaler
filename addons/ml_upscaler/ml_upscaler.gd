@@ -268,6 +268,7 @@ func _wish_for(viewport: Viewport) -> _View.Wish:
 	wish.dlss_preset = maxi(dlss_preset, 0) if wish.backend == Backend.DLSS else 0
 	wish.mip_bias = log(viewport.scaling_3d_scale) / log(2.0) + viewport.texture_mipmap_bias # as the engine does for FSR 2
 	wish.anisotropy = viewport.anisotropic_filtering_level
+	wish.debanding = viewport.use_debanding and not viewport.use_hdr_2d # as the engine: not for a target with more than 8 bits
 	wish.delta = viewport.get_process_delta_time()
 	if _MetalFX.engine_has_it() and wish.backend != _View.NONE:
 		wish.history = _MetalFX.needs_history(viewport)
@@ -356,3 +357,5 @@ func _upscale(view: _View, buffers: RenderSceneBuffersRD, projection: Projection
 		view.reset = false
 	elif _passes.upscale_with_library(view.context, job):
 		view.reset = false
+	if view.wish.debanding:
+		_passes.dither(buffers)

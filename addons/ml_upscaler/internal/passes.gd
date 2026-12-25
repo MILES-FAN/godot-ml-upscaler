@@ -46,7 +46,7 @@ func set_up() -> void:
 	state.min_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
 	state.mag_filter = RenderingDevice.SAMPLER_FILTER_LINEAR
 	_sampler = rd.sampler_create(state)
-	for source: String in [Shaders.PREPARE, Shaders.COPY, Shaders.MASK, Shaders.UPSCALE]:
+	for source: String in [Shaders.PREPARE, Shaders.COPY, Shaders.MASK, Shaders.UPSCALE, Shaders.DITHER]:
 		if not _compile(source):
 			return
 	if MetalFX.engine_has_it(): # the last one for MetalFX itself, the others for View.swap
@@ -297,6 +297,12 @@ func upscale_with_library(context: int, job: Bridge.Job) -> bool:
 	# Binding the images makes the engine put them into the layouts the libraries expect.
 	_run(Shaders.UPSCALE, [job.color, job.depth, job.motion, job.mask], [job.output], params.data_array, job.output_size)
 	return number != 0
+
+
+## Debanding, which the engine leaves out for buffers that were set up from a script: their configuration has no property for it.
+## Last of all, on the finished picture where the engine looks for it.
+func dither(buffers: RenderSceneBuffersRD) -> void:
+	_run(Shaders.DITHER, [], [buffers.get_texture(&"render_buffers", &"color_upscaled")], PackedByteArray(), buffers.get_target_size())
 
 
 # --- helpers ---

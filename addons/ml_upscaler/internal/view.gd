@@ -28,6 +28,7 @@ class Wish:
 	var dlss_preset := 0
 	var mip_bias := 0.0
 	var anisotropy := 0
+	var debanding := false
 	var delta := 0.0
 	# Only for View.swap:
 	var history := false # SSR or SSIL is on

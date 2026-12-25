@@ -23,6 +23,16 @@ On Windows:
 
 VR, orthogonal and off-centre cameras are not supported and get FSR 2.
 
+## Demo
+
+Clone with submodules (`git clone --recurse-submodules`), open the project once in Godot 4.7+, and run it.
+
+![The storm demo scene](demo/storm.png)
+
+The overlay lets you switch upscalers, render target and source resolution percentages, scenes (`Simple`, `Complex`, `Storm`), transparency mask, FSR auto-exposure, sharpness, VSync, and fullscreen, while showing upscale GPU latency.
+
+Keys: `1` XeSS, `2` FSR 3.1, `3` FSR 4.1, `4` FSR 4.1 Lite, `5` FSR 2, `6` bilinear, `7` native, `H` toggle overlay, `Space` pause, `.` step one frame, `F11` fullscreen, `F3` performance graphs. Command-line options (`-- --scene=complex`, `-- --scene=storm`, etc.) are listed at the top of `demo/demo.gd`.
+
 ## Setup
 
 Copy `addons/ml_upscaler` into your project and open it once in the editor. Then, in a script:
@@ -94,10 +104,6 @@ PSNR compares with a supersampled reference; higher is better. On a slow GPU the
 If the game does not start, turn the addon off with the command-line argument `--no-ml-upscaler` or the environment variable `ML_UPSCALER_OFF=1`.
 
 To see on Windows what Linux gets, set the environment variable `ML_UPSCALER_NO_LIBRARY=1`.
-
-## Demo
-
-Run this project. Keys: 1 XeSS, 2 FSR 3.1, 3 FSR 4, 4 FSR 2, 5 bilinear, 6 native. For the larger scenes, add `-- --scene=complex` or `-- --scene=storm` to the command line. The other options are listed at the top of `demo/demo.gd`.
 
 ## Building
 

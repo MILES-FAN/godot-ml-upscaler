@@ -69,7 +69,7 @@ func setup(with_transparents: bool) -> void:
 	set_time(0)
 
 
-func set_time(t: int) -> void:
+func set_time(t: float) -> void:
 	var camera_x := camera_transform(t).origin.x
 	# The van drives through the picture again and again, it jumps back while it is out of sight.
 	van.position = Vector3(camera_x + fposmod(5.5 + 0.045 * t, 25.0) - 12.5, 0.012 * sin(t * 0.4), 4.0)
@@ -92,7 +92,7 @@ func set_time(t: int) -> void:
 
 
 ## A smooth triangle wave: stands still at t = 0, then soon moves at a constant speed.
-func camera_transform(t: int) -> Transform3D:
+func camera_transform(t: float) -> Transform3D:
 	var s := asin(0.99 * sin(PI * (t / PATH_FRAMES - 0.5))) / asin(0.99)
 	var at := Vector3(4.6 * s, 1.62 + 0.03 * (1.0 - cos(t * 0.02)), 9.5 - 0.15 * (1.0 - cos(t * 0.01)))
 	return Transform3D(Basis.from_euler(Vector3(0.075, 0.1 * s, 0.0)), at)

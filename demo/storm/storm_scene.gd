@@ -87,7 +87,7 @@ func setup(with_transparents: bool) -> void:
 	set_time(0)
 
 
-func set_time(t: int) -> void:
+func set_time(t: float) -> void:
 	var at := _ship_transform(t)
 	ship.transform = at
 	var roll := at.basis.get_euler().z
@@ -109,7 +109,7 @@ func set_time(t: int) -> void:
 	var flash := lightning(t)
 	var strike := 0
 	for i in STRIKES.size():
-		var own := _flash(t - int(STRIKES[i][0])) * float(STRIKES[i][2])
+		var own := _flash(t - float(STRIKES[i][0])) * float(STRIKES[i][2])
 		bolts[i].visible = own > 0.07
 		if own > 0.0:
 			strike = i
@@ -136,32 +136,35 @@ func set_time(t: int) -> void:
 
 
 ## Brightness 0..1 of the lightning at frame t.
-func lightning(t: int) -> float:
+func lightning(t: float) -> float:
 	var sum := 0.0
 	for strike in STRIKES:
-		sum = maxf(sum, _flash(t - int(strike[0])) * float(strike[2]))
+		sum = maxf(sum, _flash(t - float(strike[0])) * float(strike[2]))
 	return sum
 
 
-func _flash(age: int) -> float:
-	if age < 0:
+func _flash(age: float) -> float:
+	if age < 0.0:
 		return 0.0
-	if age < FLASH.size():
-		return FLASH[age]
-	var rest := FLASH[-1] * pow(0.74, age - FLASH.size() + 1)
+	var i := int(age)
+	if i < FLASH.size() - 1:
+		return lerpf(FLASH[i], FLASH[i + 1], age - i)
+	if i < FLASH.size():
+		return lerpf(FLASH[-1], FLASH[-1] * 0.74, age - i)
+	var rest := FLASH[-1] * pow(0.74, age - FLASH.size() + 1.0)
 	return rest if rest > 0.004 else 0.0
 
 
 const CAMERA_SHAKE := 0.25 # keeps handheld and thunder shake gentle
 
 ## The camera stands on the deck, so it has the ship's motion and that of the hands on top.
-func camera_transform(t: int) -> Transform3D:
+func camera_transform(t: float) -> Transform3D:
 	var s := smoothstep(0.0, 12.0, t) * CAMERA_SHAKE
 	var yaw := 0.05 * sin(t * 0.067 + 0.3) + 0.034 * sin(t * 0.171 + 1.1) + 0.007 * sin(t * 0.43)
 	var pitch := 0.03 * sin(t * 0.083 + 0.9) + 0.024 * sin(t * 0.213) + 0.006 * sin(t * 0.47 + 2.0)
 	var roll := 0.03 * sin(t * 0.059 + 2.0) + 0.01 * sin(t * 0.19)
 	for strike in STRIKES: # the thunder shakes too
-		var age := float(t - int(strike[0]))
+		var age := t - float(strike[0])
 		if age > 0.0 and age < 90.0:
 			var kick: float = float(strike[2]) * age / 7.0 * exp(1.0 - age / 7.0)
 			pitch += 0.021 * kick * sin(age * 0.52)
@@ -194,7 +197,7 @@ func _sea_height(p: Vector2, t: float) -> float:
 	return y
 
 
-func _ship_transform(t: int) -> Transform3D:
+func _ship_transform(t: float) -> Transform3D:
 	var bow := _sea_height(Vector2(0, -8), t)
 	var stern := _sea_height(Vector2(0, 5), t)
 	var port := _sea_height(Vector2(-2.5, -2), t)

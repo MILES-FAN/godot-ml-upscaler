@@ -1,6 +1,6 @@
 extends Node3D
 ## Shows the upscaler and measures it. Keys: 1 XeSS, 2 FSR 3.1, 3 FSR 4.1, 4 FSR 4.1 Lite, 5 FSR 2, 6 bilinear, 7 native,
-## H toggle debug panel, Space pause/resume, . step one frame.
+## H toggle debug panel, Space pause/resume, . step one frame, F11 fullscreen.
 ## Modes: xess, fsr3, fsr4, fsr4_lite, fsr2, bilinear, native, reference.
 ## For tests:  godot --path . --fixed-fps 60 -- --mode=xess --scale=0.667 --shots=<folder> [--static] [--frames=300]
 ## --fixedexposure turns off FSR's own exposure.
@@ -22,9 +22,57 @@ const FSR4_FORCE_MODES := {
 	"fsr4": "int8",
 	"fsr4_lite": "lite",
 }
+const LATENCY_WINDOW := 30
+
+
+class _UpscaleTimer extends CompositorEffect:
+	var _tag: String
+	var _read_results: bool
+	var upscale_ms := -1.0 # mask pre-pass + prepare/find_transparent/upscale
+	var fsr2_ms := -1.0 # built-in FSR 2 + post (DemoUpscaleEnd -> vp_end_*)
+
+	func _init(tag: String, cb_type: EffectCallbackType, read_results := false) -> void:
+		_tag = tag
+		_read_results = read_results
+		effect_callback_type = cb_type
+
+	func _render_callback(_type: int, _data: RenderData) -> void:
+		var rd := RenderingServer.get_rendering_device()
+		rd.capture_timestamp(_tag)
+		if not _read_results:
+			return
+		var mask_begin := -1
+		var mask_end := -1
+		var up_begin := -1
+		var up_end := -1
+		var vp_end := -1
+		for i in rd.get_captured_timestamps_count():
+			var name := rd.get_captured_timestamp_name(i)
+			var gpu_time := rd.get_captured_timestamp_gpu_time(i)
+			match name:
+				"DemoMaskBegin":
+					mask_begin = gpu_time
+				"DemoMaskEnd":
+					mask_end = gpu_time
+				"DemoUpscaleBegin":
+					up_begin = gpu_time
+				"DemoUpscaleEnd":
+					up_end = gpu_time
+				_:
+					if up_end >= 0 and vp_end < 0 and name.begins_with("vp_end_"):
+						vp_end = gpu_time
+		var mask_ms := (mask_end - mask_begin) / 1000000.0 if (mask_begin >= 0 and mask_end >= mask_begin) else 0.0
+		upscale_ms = mask_ms + (up_end - up_begin) / 1000000.0 if (up_begin >= 0 and up_end >= up_begin) else -1.0
+		fsr2_ms = (vp_end - up_end) / 1000000.0 if (up_end >= 0 and vp_end >= up_end) else -1.0
+
 
 var upscaler: MLUpscaler
 var render_viewport: Viewport
+var _mask_timer_begin: _UpscaleTimer
+var _mask_timer_end: _UpscaleTimer
+var _upscale_timer_begin: _UpscaleTimer
+var _upscale_timer_end: _UpscaleTimer
+var _latency_samples: Array[float] = []
 var camera := Camera3D.new()
 var scene_root: Node3D
 var movers: Array[Node3D] = []
@@ -39,6 +87,7 @@ var options := {
 	"frame": "", "sharpness": "", "vsync": "", "relaunch": "",
 }
 var frame := 0
+var sim_time := 0.0
 var sim_frame := 0
 var paused := false
 var glass_enabled := true
@@ -58,7 +107,8 @@ func _ready() -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_on else DisplayServer.VSYNC_DISABLED)
 	paused = options.static != ""
 	if options.frame != "":
-		sim_frame = maxi(int(options.frame), 0)
+		sim_time = maxf(float(options.frame), 0.0)
+		sim_frame = int(sim_time)
 	glass_enabled = options.glass != "hidden" and (options.glass != "" or options.scene != "" or options.shots == "")
 	mask_enabled = options.nomask == ""
 	output_scale = clampf(float(options.outscale), 0.25, 1.0)
@@ -129,6 +179,7 @@ func _setup_debug_ui() -> void:
 	debug_ui.auto_exposure_toggled.connect(set_fsr_auto_exposure)
 	debug_ui.sharpness_changed.connect(set_fsr_sharpness)
 	debug_ui.vsync_toggled.connect(set_vsync)
+	debug_ui.fullscreen_toggled.connect(set_fullscreen)
 	debug_ui.reset_history_requested.connect(reset_history)
 	debug_ui.diagnostics_requested.connect(_push_diagnostics)
 	if ResourceLoader.exists(DEBUG_MENU_SCENE):
@@ -161,6 +212,7 @@ func _sync_debug_ui() -> void:
 		"mask": mask_enabled,
 		"auto_exposure": upscaler.fsr_auto_exposure,
 		"vsync": DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
+		"fullscreen": _is_fullscreen(),
 		"sharpness": render_viewport.fsr_sharpness,
 	})
 	_refresh_debug_menu()
@@ -193,7 +245,19 @@ func _add_upscaler() -> void:
 	upscaler.transparency_mask.enabled = mask_enabled
 	upscaler.attach(render_viewport)
 	var compositor := Compositor.new()
-	compositor.compositor_effects = [upscaler] if (options.shots and options.nomask) else [upscaler.transparency_mask, upscaler]
+	if options.shots:
+		compositor.compositor_effects = [upscaler] if options.nomask else [upscaler.transparency_mask, upscaler]
+	else:
+		_mask_timer_begin = _UpscaleTimer.new("DemoMaskBegin", CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT)
+		_mask_timer_end = _UpscaleTimer.new("DemoMaskEnd", CompositorEffect.EFFECT_CALLBACK_TYPE_PRE_TRANSPARENT)
+		_mask_timer_begin.enabled = mask_enabled
+		_mask_timer_end.enabled = mask_enabled
+		_upscale_timer_begin = _UpscaleTimer.new("DemoUpscaleBegin", CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT)
+		_upscale_timer_end = _UpscaleTimer.new("DemoUpscaleEnd", CompositorEffect.EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, true)
+		compositor.compositor_effects = [
+			_mask_timer_begin, upscaler.transparency_mask, _mask_timer_end,
+			_upscale_timer_begin, upscaler, _upscale_timer_end,
+		]
 	camera.compositor = compositor
 
 
@@ -214,12 +278,12 @@ func _load_scene() -> void:
 		complex.setup(glass_enabled)
 	else:
 		_build_scene()
-	_apply_scene_time(0 if options.shots else sim_frame)
+	_apply_scene_time(0.0 if options.shots else sim_time)
 	if upscaler:
 		upscaler.reset_history()
 
 
-func _apply_scene_time(t: int) -> void:
+func _apply_scene_time(t: float) -> void:
 	if complex:
 		complex.set_time(t)
 		camera.transform = complex.camera_transform(t)
@@ -285,6 +349,7 @@ func set_mode(mode: String) -> void:
 	if _needs_fsr4_relaunch(mode) and _relaunch_with_fsr4_force(mode):
 		return
 	options.mode = mode
+	_latency_samples.clear()
 	upscaler.active = BACKENDS.has(mode)
 	upscaler.backend = BACKENDS.get(mode, upscaler.backend)
 	render_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if mode in ["bilinear", "native", "reference"] else Viewport.SCALING_3D_MODE_FSR2
@@ -296,11 +361,13 @@ func set_mode(mode: String) -> void:
 func set_output_scale(value: float) -> void:
 	output_scale = clampf(value, 0.25, 1.0)
 	options.outscale = "%.3f" % output_scale
+	_latency_samples.clear()
 	_update_render_target_size()
 
 
 func set_scale_value(value: float) -> void:
 	options.scale = "%.3f" % clampf(value, 0.33, 1.0)
+	_latency_samples.clear()
 	if not (options.mode in ["native", "reference"]):
 		render_viewport.scaling_3d_scale = float(options.scale)
 	_sync_debug_ui()
@@ -310,6 +377,7 @@ func set_scene(scene_name: String) -> void:
 	if options.scene == scene_name:
 		return
 	options.scene = scene_name
+	_latency_samples.clear()
 	_load_scene()
 	_sync_debug_ui()
 
@@ -330,14 +398,16 @@ func set_paused(value: bool) -> void:
 
 func step_frame(delta_frames := 1) -> void:
 	paused = true
-	sim_frame = maxi(sim_frame + delta_frames, 0)
-	_apply_scene_time(sim_frame)
+	sim_time = maxf(floorf(sim_time) + float(delta_frames), 0.0)
+	sim_frame = int(sim_time)
+	_apply_scene_time(sim_time)
 	_sync_debug_ui()
 
 
 func reset_frame() -> void:
+	sim_time = 0.0
 	sim_frame = 0
-	_apply_scene_time(0)
+	_apply_scene_time(0.0)
 	if complex and complex.has_method(&"restart_particles"):
 		complex.restart_particles()
 	elif particles:
@@ -349,8 +419,13 @@ func reset_frame() -> void:
 
 func set_transparency_mask(enabled: bool) -> void:
 	mask_enabled = enabled
+	_latency_samples.clear()
 	if upscaler:
 		upscaler.transparency_mask.enabled = enabled
+	if _mask_timer_begin:
+		_mask_timer_begin.enabled = enabled
+	if _mask_timer_end:
+		_mask_timer_end.enabled = enabled
 	_sync_debug_ui()
 
 
@@ -368,6 +443,17 @@ func set_fsr_sharpness(value: float) -> void:
 func set_vsync(enabled: bool) -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if enabled else DisplayServer.VSYNC_DISABLED)
 	_sync_debug_ui()
+
+
+func _is_fullscreen() -> bool:
+	var wmode := DisplayServer.window_get_mode()
+	return wmode == DisplayServer.WINDOW_MODE_FULLSCREEN or wmode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN
+
+
+func set_fullscreen(enabled: bool) -> void:
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+	_latency_samples.clear()
+	_update_render_target_size()
 
 
 func reset_history() -> void:
@@ -393,24 +479,27 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				set_paused(not paused)
 			KEY_PERIOD:
 				step_frame(1)
+			KEY_F11:
+				set_fullscreen(not _is_fullscreen())
 			_:
 				pass
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if options.shots and BACKENDS.has(options.mode) and not options.resize and not upscaler.is_running(get_viewport()) \
 			and MLUpscaler.unavailable_reason(upscaler.backend) == "" and Time.get_ticks_msec() < 40000:
 		return # compare an upscaler only once it runs
 	frame += 1
 	var last := int(options.frames)
-	var t := 0
+	var t := 0.0
 	if options.shots:
 		# A test stands still except for its last 60 frames: time to load, then motion with a full history.
-		t = 0 if options.static else maxi(frame - (last - 60), 0)
+		t = 0.0 if options.static else float(maxi(frame - (last - 60), 0))
 	else:
 		if not paused:
-			sim_frame += 1
-		t = sim_frame
+			sim_time += minf(delta, 0.1) * 60.0
+			sim_frame = int(sim_time)
+		t = sim_time
 	_apply_scene_time(t)
 	if options.shots and frame == last - 59:
 		if complex:
@@ -424,9 +513,24 @@ func _process(_delta: float) -> void:
 		var source_scale := render_viewport.scaling_3d_scale
 		var source_size := Vector2i(maxi(roundi(target_size.x * source_scale), 1), maxi(roundi(target_size.y * source_scale), 1))
 		var unavailable: String = MLUpscaler.unavailable_reason(BACKENDS[options.mode]) if BACKENDS.has(options.mode) else ""
-		debug_ui.update_stats(options.mode, upscaler.current_name(render_viewport), source_size, target_size, win_size,
-				output_scale, source_scale, Engine.get_frames_per_second(),
-				RenderingServer.viewport_get_measured_render_time_gpu(render_viewport.get_viewport_rid()),
+		var active_name := upscaler.current_name(render_viewport)
+		var upscale_ms := -1.0
+		if _upscale_timer_end:
+			var raw_ms := -1.0
+			if upscaler.is_running(render_viewport):
+				raw_ms = _upscale_timer_end.upscale_ms
+			elif active_name == "FSR 2":
+				raw_ms = _upscale_timer_end.fsr2_ms
+			if raw_ms >= 0.0:
+				_latency_samples.append(raw_ms)
+				if _latency_samples.size() > LATENCY_WINDOW:
+					_latency_samples.pop_front()
+				var total := 0.0
+				for sample: float in _latency_samples:
+					total += sample
+				upscale_ms = total / _latency_samples.size()
+		debug_ui.update_stats(options.mode, active_name, source_size, target_size, win_size,
+				output_scale, source_scale, Engine.get_frames_per_second(), upscale_ms,
 				sim_frame, unavailable)
 		return
 	if options.resize:
@@ -445,7 +549,7 @@ func _process(_delta: float) -> void:
 		_finish()
 
 
-func _move_simple_scene(t: int) -> void:
+func _move_simple_scene(t: float) -> void:
 	camera.position = Vector3(0.02 * t, 1.6, 7.0) if options.shots else Vector3(sin(t * 0.01) * 2.0, 1.6, 7.0)
 	for i in movers.size():
 		movers[i].position.x = -4.0 + 3.0 * i + (0.06 * t if options.shots else sin(t * 0.03 + i) * 1.5)

@@ -14,6 +14,7 @@ signal mask_toggled(enabled: bool)
 signal auto_exposure_toggled(enabled: bool)
 signal sharpness_changed(value: float)
 signal vsync_toggled(enabled: bool)
+signal fullscreen_toggled(enabled: bool)
 signal reset_history_requested
 signal diagnostics_requested
 
@@ -53,6 +54,7 @@ var _frame_label: Label
 var _mask_check: CheckBox
 var _exposure_check: CheckBox
 var _vsync_check: CheckBox
+var _fullscreen_check: CheckBox
 var _sharpness_value_label: Label
 var _sharpness_slider: HSlider
 var _diag_fold: FoldableContainer
@@ -118,22 +120,28 @@ func apply_state(state: Dictionary) -> void:
 	_mask_check.set_pressed_no_signal(state.get("mask", true))
 	_exposure_check.set_pressed_no_signal(state.get("auto_exposure", true))
 	_vsync_check.set_pressed_no_signal(state.get("vsync", true))
+	_fullscreen_check.set_pressed_no_signal(state.get("fullscreen", false))
 	_sharpness_slider.set_value_no_signal(sharpness)
 	_sharpness_value_label.text = "%.2f" % sharpness
 
 
 func update_stats(requested: String, active_name: String, source_size: Vector2i, target_size: Vector2i,
-		win_size: Vector2i, output_scale: float, source_scale: float, _fps: int, _gpu_ms: float,
+		win_size: Vector2i, output_scale: float, source_scale: float, _fps: int, upscale_ms: float,
 		sim_frame: int, unavailable: String) -> void:
 	var shown := active_name if active_name != "" else requested
-	_header_label.text = "%s  |  %dx%d -> %dx%d" % [shown, source_size.x, source_size.y, target_size.x, target_size.y]
+	if upscale_ms >= 0.0:
+		_header_label.text = "%s  |  %dx%d -> %dx%d  |  %.2f ms" % [shown, source_size.x, source_size.y, target_size.x, target_size.y, upscale_ms]
+	else:
+		_header_label.text = "%s  |  %dx%d -> %dx%d" % [shown, source_size.x, source_size.y, target_size.x, target_size.y]
 	if not _scroll.visible:
 		return
+	var latency_text := ("%.2f ms" % upscale_ms) if upscale_ms >= 0.0 else "--"
 	var lines := "Requested: %s   Active: %s\nSource Resolution: %dx%d (%d%%)\nRender Target: %dx%d" % [
 		requested, shown, source_size.x, source_size.y, roundi(source_scale * 100.0), target_size.x, target_size.y
 	]
 	if target_size != win_size:
 		lines += " (%d%% of %dx%d)" % [roundi(output_scale * 100.0), win_size.x, win_size.y]
+	lines += "\nUpscale Latency: %s" % latency_text
 	_status_label.text = lines
 	_output_value_label.text = "%d%% (%dx%d)" % [roundi(output_scale * 100.0), target_size.x, target_size.y]
 	_scale_value_label.text = "%d%% (%dx%d)" % [roundi(source_scale * 100.0), source_size.x, source_size.y]
@@ -341,6 +349,9 @@ func _build_options_section() -> void:
 
 	_vsync_check = _make_checkbox("VSync", vsync_toggled.emit)
 	_body.add_child(_vsync_check)
+
+	_fullscreen_check = _make_checkbox("Fullscreen [F11]", fullscreen_toggled.emit)
+	_body.add_child(_fullscreen_check)
 
 	var sharp_row := HBoxContainer.new()
 	_body.add_child(sharp_row)

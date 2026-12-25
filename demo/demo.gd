@@ -1,7 +1,7 @@
 extends Node3D
-## Shows the upscaler and measures it. Keys: 1 XeSS, 2 FSR 3.1, 3 FSR 4, 4 the engine's FSR 2, 5 bilinear, 6 native,
+## Shows the upscaler and measures it. Keys: 1 XeSS, 2 FSR 3.1, 3 FSR 4.1, 4 FSR 4.1 Lite, 5 FSR 2, 6 bilinear, 7 native,
 ## H toggle debug panel, Space pause/resume, . step one frame.
-## Modes: xess, fsr3, fsr4, fsr2, bilinear, native, reference.
+## Modes: xess, fsr3, fsr4, fsr4_lite, fsr2, bilinear, native, reference.
 ## For tests:  godot --path . --fixed-fps 60 -- --mode=xess --scale=0.667 --shots=<folder> [--static] [--frames=300]
 ## --fixedexposure turns off FSR's own exposure.
 ## --nomask leaves out the mask for transparent things, --ab turns it on and off within the run and compares the GPU time.
@@ -12,7 +12,16 @@ extends Node3D
 
 const DebugUI := preload("debug_ui.gd")
 const DEBUG_MENU_SCENE := "res://demo/debug_menu/addons/debug_menu/debug_menu.tscn"
-const BACKENDS := {"xess": MLUpscaler.Backend.XESS, "fsr3": MLUpscaler.Backend.FSR3, "fsr4": MLUpscaler.Backend.FSR4}
+const BACKENDS := {
+	"xess": MLUpscaler.Backend.XESS,
+	"fsr3": MLUpscaler.Backend.FSR3,
+	"fsr4": MLUpscaler.Backend.FSR4,
+	"fsr4_lite": MLUpscaler.Backend.FSR4,
+}
+const FSR4_FORCE_MODES := {
+	"fsr4": "int8",
+	"fsr4_lite": "lite",
+}
 
 var upscaler: MLUpscaler
 var render_viewport: Viewport
@@ -24,13 +33,18 @@ var particles: GPUParticles3D
 var complex: Node3D
 var debug_ui: DebugUI
 var debug_menu: CanvasLayer
-var options := {"mode": "xess", "scale": "0.667", "outscale": "1.0", "frames": "300", "shots": "", "static": "", "resize": "", "glass": "", "nomask": "", "ab": "", "scene": "", "every": "", "fixedexposure": ""}
+var options := {
+	"mode": "xess", "scale": "0.667", "outscale": "1.0", "frames": "300", "shots": "", "static": "",
+	"resize": "", "glass": "", "nomask": "", "ab": "", "scene": "", "every": "", "fixedexposure": "",
+	"frame": "", "sharpness": "", "vsync": "", "relaunch": "",
+}
 var frame := 0
 var sim_frame := 0
 var paused := false
 var glass_enabled := true
 var mask_enabled := true
 var output_scale := 1.0
+var _initial_fsr4_force := ""
 var gpu_times: Array[float] = []
 var ab_times: Array = [[], []] # GPU time without and with the mask
 
@@ -39,12 +53,22 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		var parts := arg.trim_prefix("--").split("=", true, 1)
 		options[parts[0]] = parts[1] if parts.size() > 1 else "1"
-	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED if options.shots else DisplayServer.VSYNC_ENABLED)
+	_initial_fsr4_force = OS.get_environment("ML_UPSCALER_FSR4_FORCE").to_lower()
+	var vsync_on: bool = (options.shots == "") if options.vsync == "" else (options.vsync != "0")
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_on else DisplayServer.VSYNC_DISABLED)
 	paused = options.static != ""
+	if options.frame != "":
+		sim_frame = maxi(int(options.frame), 0)
 	glass_enabled = options.glass != "hidden" and (options.glass != "" or options.scene != "" or options.shots == "")
 	mask_enabled = options.nomask == ""
 	output_scale = clampf(float(options.outscale), 0.25, 1.0)
+	if not options.shots and _initial_fsr4_force == "lite" and options.mode == "fsr4":
+		options.mode = "fsr4_lite"
 	render_viewport = get_viewport()
+	if options.sharpness != "":
+		render_viewport.fsr_sharpness = clampf(float(options.sharpness), 0.0, 2.0)
+	if not options.shots and _needs_fsr4_relaunch(options.mode) and _relaunch_with_fsr4_force(options.mode):
+		return
 	add_child(camera)
 	camera.current = true
 	if not options.shots:
@@ -203,7 +227,63 @@ func _apply_scene_time(t: int) -> void:
 		_move_simple_scene(t)
 
 
+func _needs_fsr4_relaunch(mode: String) -> bool:
+	if options.shots != "" or DisplayServer.get_name() == "headless" or not FSR4_FORCE_MODES.has(mode):
+		return false
+	var want: String = FSR4_FORCE_MODES[mode]
+	if _initial_fsr4_force == want or (mode == "fsr4" and _initial_fsr4_force == "rdna2"):
+		return false
+	if options.relaunch == want:
+		return false
+	return true
+
+
+func _relaunch_with_fsr4_force(mode: String) -> bool:
+	var want: String = FSR4_FORCE_MODES[mode]
+	var args: PackedStringArray = [
+		"--path", ProjectSettings.globalize_path("res://"),
+		"--rendering-driver", RenderingServer.get_current_rendering_driver_name(),
+	]
+	var wmode := DisplayServer.window_get_mode()
+	if wmode == DisplayServer.WINDOW_MODE_FULLSCREEN or wmode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN:
+		args.append("--fullscreen")
+	elif wmode == DisplayServer.WINDOW_MODE_MAXIMIZED:
+		args.append("--maximized")
+	else:
+		var pos := DisplayServer.window_get_position()
+		var sz := DisplayServer.window_get_size()
+		args.append("--position")
+		args.append("%d,%d" % [pos.x, pos.y])
+		args.append("--resolution")
+		args.append("%dx%d" % [sz.x, sz.y])
+	args.append("--")
+	args.append("--mode=" + mode)
+	args.append("--scale=" + options.scale)
+	args.append("--outscale=%.3f" % output_scale)
+	args.append("--frame=%d" % sim_frame)
+	args.append("--sharpness=%.2f" % (render_viewport.fsr_sharpness if render_viewport else 0.2))
+	args.append("--vsync=%d" % (0 if DisplayServer.window_get_vsync_mode() == DisplayServer.VSYNC_DISABLED else 1))
+	args.append("--relaunch=" + want)
+	args.append("--glass=" + ("1" if glass_enabled else "hidden"))
+	if options.scene != "":
+		args.append("--scene=" + options.scene)
+	if not mask_enabled:
+		args.append("--nomask")
+	if (upscaler and not upscaler.fsr_auto_exposure) or (upscaler == null and options.fixedexposure != ""):
+		args.append("--fixedexposure")
+	if paused:
+		args.append("--static")
+	OS.set_environment("ML_UPSCALER_FSR4_FORCE", want)
+	var pid := OS.create_process(OS.get_executable_path(), args)
+	if pid != -1:
+		get_tree().quit()
+		return true
+	return false
+
+
 func set_mode(mode: String) -> void:
+	if _needs_fsr4_relaunch(mode) and _relaunch_with_fsr4_force(mode):
+		return
 	options.mode = mode
 	upscaler.active = BACKENDS.has(mode)
 	upscaler.backend = BACKENDS.get(mode, upscaler.backend)
@@ -302,7 +382,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if get_viewport().gui_get_focus_owner() is TextEdit:
 		return
-	var modes := {KEY_1: "xess", KEY_2: "fsr3", KEY_3: "fsr4", KEY_4: "fsr2", KEY_5: "bilinear", KEY_6: "native"}
+	var modes := {KEY_1: "xess", KEY_2: "fsr3", KEY_3: "fsr4", KEY_4: "fsr4_lite", KEY_5: "fsr2", KEY_6: "bilinear", KEY_7: "native"}
 	if modes.has(event.keycode):
 		set_mode(modes[event.keycode])
 	elif debug_ui:

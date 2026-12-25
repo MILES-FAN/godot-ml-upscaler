@@ -20,10 +20,10 @@ signal diagnostics_requested
 const MODES: Array[Array] = [
 	["xess", "1 XeSS"],
 	["fsr3", "2 FSR 3.1"],
-	["fsr4", "3 FSR 4"],
-	["fsr2", "4 FSR 2"],
-	["bilinear", "5 Bilinear"],
-	["native", "6 Native"],
+	["fsr4", "3 FSR 4.1"],
+	["fsr4_lite", "4 FSR 4.1 Lite"],
+	["fsr2", "5 FSR 2"],
+	["bilinear", "6 Bilinear"],
 ]
 const SCENES: Array[Array] = [
 	["", "Simple"],
@@ -208,7 +208,7 @@ func _build() -> void:
 
 
 func _build_mode_section() -> void:
-	_body.add_child(_section_label("Mode (Keys 1-6)"))
+	_body.add_child(_section_label("Mode (Keys 1-7)"))
 	var mode_group := ButtonGroup.new()
 	var mode_grid := GridContainer.new()
 	mode_grid.columns = 3
@@ -217,11 +217,23 @@ func _build_mode_section() -> void:
 		var mode_key: String = item[0]
 		var btn := _make_group_button(item[1], mode_group, mode_selected.emit.bind(mode_key))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if mode_key == "fsr4":
+			btn.tooltip_text = "FSR 4.1 (forced INT8). Relaunches demo when switching FSR 4 model."
+		elif mode_key == "fsr4_lite":
+			btn.tooltip_text = "FSR 4.1 Lite (forced Lite INT8). Relaunches demo when switching FSR 4 model."
 		mode_grid.add_child(btn)
 		_mode_buttons[mode_key] = btn
 
-	var ref_btn := _make_group_button("Reference (2x + 8x MSAA)", mode_group, mode_selected.emit.bind("reference"))
-	_body.add_child(ref_btn)
+	var bottom_row := HBoxContainer.new()
+	_body.add_child(bottom_row)
+	var native_btn := _make_group_button("7 Native", mode_group, mode_selected.emit.bind("native"))
+	native_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom_row.add_child(native_btn)
+	_mode_buttons["native"] = native_btn
+
+	var ref_btn := _make_group_button("Reference (2x + 8x)", mode_group, mode_selected.emit.bind("reference"))
+	ref_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bottom_row.add_child(ref_btn)
 	_mode_buttons["reference"] = ref_btn
 
 

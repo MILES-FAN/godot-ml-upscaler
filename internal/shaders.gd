@@ -47,6 +47,94 @@ void main() {
 }
 """
 
+## The camera's auto exposure, see Passes.restore. As the engine measures it: the average brightness of 8x8 blocks, again and
+## again until one pixel is left; what does not fill a block at the right and lower edge is left out.
+const AVERAGE := """
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0) uniform sampler2D from;
+layout(r32f, set = 0, binding = 1) uniform restrict writeonly image2D to;
+layout(push_constant, std430) uniform Params {
+	ivec2 size; // of from
+	int colors; // 1 = from is a picture, 0 = it is brightness already
+	int pad;
+} params;
+
+void main() {
+	ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(px, imageSize(to)))) {
+		return;
+	}
+	ivec2 block = min(params.size - px * 8, ivec2(8));
+	float sum = 0.0;
+	for (int y = 0; y < block.y; y++) {
+		for (int x = 0; x < block.x; x++) {
+			vec3 c = texelFetch(from, px * 8 + ivec2(x, y), 0).rgb;
+			sum += params.colors == 1 ? max(c.r, max(c.g, c.b)) : c.r;
+		}
+	}
+	imageStore(to, px, vec4(sum / float(block.x * block.y)));
+}
+"""
+
+const ADAPT := """
+#version 450
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+layout(set = 0, binding = 0) uniform sampler2D average;
+layout(r32f, set = 0, binding = 1) uniform restrict image2D adapted; // the brightness the camera has got used to
+layout(push_constant, std430) uniform Params {
+	float low;
+	float high;
+	float share; // of the way to the new brightness, in one frame
+	float first; // 1 = there is no last frame
+} params;
+
+void main() {
+	float now = texelFetch(average, ivec2(0), 0).r;
+	float last = params.first > 0.5 ? now : imageLoad(adapted, ivec2(0)).r;
+	imageStore(adapted, ivec2(0), vec4(max(clamp(last + (now - last) * params.share, params.low, params.high), 1e-6)));
+}
+"""
+
+## The picture made brighter or darker, so that its average is what the camera has got used to.
+const EXPOSE := """
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(set = 0, binding = 0) uniform sampler2D from;
+layout(set = 0, binding = 1) uniform sampler2D average;
+layout(set = 0, binding = 2) uniform sampler2D adapted;
+layout(rgba16f, set = 0, binding = 3) uniform restrict writeonly image2D to;
+
+void main() {
+	ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(px, imageSize(to)))) {
+		return;
+	}
+	vec4 color = texelFetch(from, px, 0);
+	float now = texelFetch(average, ivec2(0), 0).r;
+	float wanted = texelFetch(adapted, ivec2(0), 0).r;
+	color.rgb = now > 1e-5 ? color.rgb * (wanted / now) : color.rgb + wanted; // all black: nothing to scale
+	imageStore(to, px, vec4(min(color.rgb, vec3(65000.0)), color.a));
+}
+"""
+
+## Draws depth into a depth buffer, which no compute shader can write.
+const DEPTH_VERTEX := """
+#version 450
+void main() {
+	gl_Position = vec4(gl_VertexIndex == 1 ? 3.0 : -1.0, gl_VertexIndex == 2 ? 3.0 : -1.0, 0.0, 1.0); // covers the screen
+}
+"""
+
+const DEPTH_FRAGMENT := """
+#version 450
+layout(set = 0, binding = 0) uniform sampler2D from;
+
+void main() {
+	gl_FragDepth = texelFetch(from, ivec2(gl_FragCoord.xy), 0).r;
+}
+"""
+
 const MASK := """
 #version 450
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;

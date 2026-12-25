@@ -3,7 +3,7 @@ class_name MLUpscaler
 extends CompositorEffect
 ## Intel XeSS, AMD FSR 3.1, AMD FSR 4 and NVIDIA DLSS upscaling for stock Godot, Forward+.
 ## XeSS, FSR 4, DLSS and AMD's own build of FSR 3.1 exist for Windows alone, on Vulkan or Direct3D 12. Elsewhere FSR 3.1 runs as
-## compute shaders, except on Apple systems that have MetalFX Temporal: there the engine draws with that.
+## compute shaders. On Apple systems there is also MetalFX Temporal, which is the engine's own.
 ##
 ## Put [member transparency_mask] and then this into the effects of a [Compositor], call [method attach] for the viewport
 ## and set that viewport to FSR 2 ([constant Viewport.SCALING_3D_MODE_FSR2]) with the render scale of your choice. The
@@ -25,19 +25,17 @@ const _View := preload("internal/view.gd")
 const Backend = _Bridge.Backend
 const DLSSPreset = _Bridge.DLSSPreset
 
-## Which upscaler draws. Where it cannot run, FSR 3.1 takes its place. FSR 4 runs only on the cards AMD's library takes it
-## on, see [method unavailable_reason]. May change at any time, the engine's FSR 2 fills the gap of a few frames.
-var backend := Backend.XESS
+## Which upscaler draws: MetalFX where there is one, else XeSS, unless you choose. Where the chosen one cannot run, FSR 3.1
+## takes its place. FSR 4 runs only on the cards AMD's library takes it on, see [method unavailable_reason]. May change at
+## any time, the engine's FSR 2 fills the gap of a few frames. FSR 3.1 costs more on Apple systems than elsewhere, as the
+## render buffers have to be rebuilt twice in every frame there.
+var backend: Backend = Backend.METALFX if metalfx_supported() else Backend.XESS
 ## DLSS only: NGX render preset hint (0 = Default). Known values are listed in [constant DLSSPreset]. Any positive integer
 ## is passed through unchanged so newer DLSS DLLs can use new presets; unsupported values fall back to Default inside NGX.
 var dlss_preset: int = DLSSPreset.DEFAULT
 ## Both FSR, not XeSS. On = it measures how bright the picture is, as AMD advises. Off = it takes the colours as they are,
 ## which can look a little better when the scene is lit so that it needs no exposure correction. May change at any time.
 var fsr_auto_exposure := true
-## Apple systems only. On = Godot's MetalFX Temporal draws wherever it can. Off = FSR 3.1 as shaders, meant for comparison:
-## it has to rebuild the render buffers twice in every frame, and with depth of field, the camera's auto exposure,
-## [CameraAttributesPhysical], SSR or SSIL the engine's FSR 2 draws instead. May change at any time.
-var use_metalfx := true
 ## Off = the engine's FSR 2.
 var active := true
 ## Finds particles, glass and other transparent things, which have no motion of their own and would leave trails. It
@@ -69,7 +67,7 @@ static func version(which: Backend) -> String:
 
 ## Whether Godot's MetalFX Temporal upscaler is supported on this system and renderer.
 static func metalfx_supported() -> bool:
-	return _MetalFX.supported()
+	return unavailable_reason(Backend.METALFX) == ""
 
 
 ## Backends whose [method unavailable_reason] is currently empty. Note that hardware-only checks (such as FSR 4 card
@@ -84,7 +82,7 @@ static func available_backends() -> Array[Backend]:
 
 ## Text for a log or a bug report.
 static func diagnostics() -> String:
-	return "%s\nFSR 3.1 as shaders: %s" % [_Bridge.diagnostics(), _Fsr3.unavailable_reason()]
+	return "%s\nFSR 3.1 as shaders: %s\nMetalFX: %s" % [_Bridge.diagnostics(), _Fsr3.unavailable_reason(), unavailable_reason(Backend.METALFX)]
 
 
 ## Probes whether [param which] can create a context on this GPU without switching the viewport to it.
@@ -95,7 +93,7 @@ func probe_backend(which: Backend, on_done: Callable = Callable()) -> void:
 		if on_done.is_valid():
 			on_done.call_deferred(false, reason)
 		return
-	if which == Backend.FSR3 and _Bridge.unavailable_reason(which) != "":
+	if which == Backend.METALFX or which == Backend.FSR3 and _Bridge.unavailable_reason(which) != "":
 		if on_done.is_valid():
 			on_done.call_deferred(true, "available")
 		return
@@ -163,6 +161,8 @@ func attach(viewport: Viewport) -> void:
 ## The chosen backend draws this viewport right now. False = something else does, see [method current_name].
 func is_running(viewport: Viewport) -> bool:
 	var view := _find_view(viewport)
+	if backend == Backend.METALFX:
+		return view != null and _metalfx_draws(viewport)
 	return view != null and view.running and (view.backend == backend or backend == Backend.FSR3 and view.backend == _View.FSR3_SHADERS)
 
 
@@ -174,7 +174,7 @@ func current_name(viewport: Viewport) -> String:
 		return _Fsr3.NAME if view.backend == _View.FSR3_SHADERS else _Bridge.version(view.backend as Backend)
 	if viewport.scaling_3d_mode != Viewport.SCALING_3D_MODE_FSR2:
 		return ""
-	return "MetalFX Temporal" if active and use_metalfx and view and _MetalFX.fits(viewport) else "FSR 2"
+	return _MetalFX.NAME if view and _metalfx_draws(viewport) else "FSR 2"
 
 
 ## Forget the previous frames: for a hard cut that [member cut_distance] and [member cut_angle] miss.
@@ -202,14 +202,14 @@ func _init() -> void:
 	_ours = unavailable_reason(Backend.XESS) == "" or unavailable_reason(Backend.FSR3) == "" or unavailable_reason(Backend.DLSS) == ""
 	if _ours:
 		RenderingServer.call_on_render_thread(_passes.set_up)
-	if _ours or _MetalFX.supported():
+	if _ours or metalfx_supported():
 		RenderingServer.frame_pre_draw.connect(_pre_draw)
 
 
 func _notification(what: int) -> void:
 	if what != NOTIFICATION_PREDELETE:
 		return
-	if _MetalFX.supported():
+	if metalfx_supported():
 		for view in _views:
 			var viewport := instance_from_id(view.viewport_id) as Viewport
 			if viewport:
@@ -246,8 +246,8 @@ func _pre_draw() -> void:
 	for view: _View in _views.duplicate():
 		var viewport := instance_from_id(view.viewport_id) as Viewport
 		if viewport:
-			if _MetalFX.supported():
-				_MetalFX.choose(viewport, active and use_metalfx)
+			if metalfx_supported():
+				_MetalFX.choose(viewport, _metalfx_draws(viewport))
 			wishes[view] = _wish_for(viewport)
 			any_wanted = any_wanted or wishes[view].backend != _View.NONE
 		else:
@@ -263,23 +263,30 @@ func _pre_draw() -> void:
 
 func _wish_for(viewport: Viewport) -> _View.Wish:
 	var wish := _View.Wish.new()
-	wish.metalfx = active and use_metalfx and _MetalFX.fits(viewport)
+	wish.metalfx = _metalfx_draws(viewport)
 	wish.other_mode = viewport.scaling_3d_mode != Viewport.SCALING_3D_MODE_FSR2
 	if active and not wish.metalfx and not viewport.use_xr and viewport.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2 \
-			and viewport.scaling_3d_scale <= 1.0 and not (_MetalFX.engine_has_it() and _MetalFX.forbids_swap(viewport)):
+			and viewport.scaling_3d_scale <= 1.0:
 		wish.backend = _choose_backend()
 	wish.fixed_exposure = (wish.backend == Backend.FSR3 or wish.backend == Backend.FSR4) and not fsr_auto_exposure
 	wish.dlss_preset = maxi(dlss_preset, 0) if wish.backend == Backend.DLSS else 0
 	wish.mip_bias = log(viewport.scaling_3d_scale) / log(2.0) + viewport.texture_mipmap_bias # as the engine does for FSR 2
 	wish.anisotropy = viewport.anisotropic_filtering_level
 	wish.delta = viewport.get_process_delta_time()
+	if _MetalFX.engine_has_it() and wish.backend != _View.NONE:
+		wish.history = _MetalFX.needs_history(viewport)
+		wish.exposure = _MetalFX.take_exposure(viewport, wish.delta)
 	return wish
 
 
-## The chosen one, else FSR 3.1 from the library, else as shaders.
+func _metalfx_draws(viewport: Viewport) -> bool:
+	return active and backend == Backend.METALFX and metalfx_supported() and _MetalFX.fits(viewport)
+
+
+## The chosen one, else FSR 3.1 from the library, else as shaders. MetalFX is not ours to draw.
 func _choose_backend() -> int:
 	for which: Backend in [backend, Backend.FSR3]:
-		if _Bridge.unavailable_reason(which) == "":
+		if which != Backend.METALFX and _Bridge.unavailable_reason(which) == "":
 			return which
 	return _View.FSR3_SHADERS if _Fsr3.unavailable_reason() == "" else _View.NONE
 

@@ -2,14 +2,16 @@
 extends RefCounted
 ## All calls into the native library, and what is known about each backend. Nothing here needs an instance.
 
-enum Backend { XESS, FSR3, FSR4, DLSS } # order of BACKENDS in contexts.cpp
+const MetalFX := preload("metalfx.gd")
+
+enum Backend { XESS, FSR3, FSR4, DLSS, METALFX } # order of BACKENDS in contexts.cpp; the library does not know METALFX
 enum DLSSPreset { DEFAULT = 0, E = 5, F = 6, J = 10, K = 11, L = 12, M = 13 } # NVSDK_NGX_DLSS_Hint_Render_Preset
 
 const NATIVE := &"MLUpscalerNative"
 const NOT_LOOKED_YET := "?"
 const UNSUPPORTED := -5 # from create_context: not on this card, whatever the size
 
-static var _reasons: Array[String] = [NOT_LOOKED_YET, NOT_LOOKED_YET, NOT_LOOKED_YET, NOT_LOOKED_YET] # why a backend cannot run, "" = it can
+static var _reasons: Array[String] = [NOT_LOOKED_YET, NOT_LOOKED_YET, NOT_LOOKED_YET, NOT_LOOKED_YET, NOT_LOOKED_YET] # why a backend cannot run, "" = it can
 
 
 ## One frame's work for an upscaler, in render pixels, milliseconds and radians.
@@ -59,6 +61,10 @@ static func unavailable_reason(which: Backend) -> String:
 
 
 static func _find_reason(which: Backend) -> String:
+	if which == Backend.METALFX:
+		if switched_off():
+			return "switched off"
+		return "" if MetalFX.supported() else "exists only on Apple systems, with the Forward+ renderer on Metal"
 	if not OS.has_feature("windows") or not OS.has_feature("x86_64"):
 		return "exists only for Windows x86_64"
 	if OS.has_environment("ML_UPSCALER_NO_LIBRARY"): # to see on Windows what other systems get
@@ -95,6 +101,8 @@ static func _is_d3d12() -> bool: # the only other driver with Forward+ on Window
 static func version(which: Backend) -> String:
 	if unavailable_reason(which) != "":
 		return ""
+	if which == Backend.METALFX:
+		return MetalFX.NAME
 	var prefix := "XeSS " if which == Backend.XESS else ("DLSS " if which == Backend.DLSS else "FSR ")
 	return prefix + _native(&"version", [which])
 
@@ -118,7 +126,7 @@ static func give_up(which: Backend) -> void:
 
 static func give_up_on_failed() -> void:
 	for which: Backend in Backend.values():
-		if _reasons[which] == "" and _native(&"failed", [which]) != 0:
+		if which != Backend.METALFX and _reasons[which] == "" and _native(&"failed", [which]) != 0:
 			give_up(which)
 
 

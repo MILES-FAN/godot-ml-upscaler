@@ -1,5 +1,7 @@
 # Godot ML Upscaler
 
+English | [简体中文](docs/README.zh-CN.md) | [日本語](docs/README.ja.md)
+
 XeSS, FSR 3.1, FSR 4 and DLSS upscaling as a Godot addon: all four on Windows, FSR 3.1 on Linux, FSR 3.1 and Godot's MetalFX Temporal on macOS. Where none of them can run, Godot's built-in FSR 2 draws instead.
 
 ![Godot's FSR 2, FSR 3.1, FSR 4, XeSS and a supersampled reference, 720p to 1080p, in motion](demo/comparison.png)

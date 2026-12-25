@@ -476,7 +476,7 @@ func _build_options_section() -> void:
 
 	var sharp_row := HBoxContainer.new()
 	_body.add_child(sharp_row)
-	var sharp_title := _section_label("FSR Sharpness (0 = sharp)")
+	var sharp_title := _section_label("FSR / MetalFX Sharpness (0 = sharp)")
 	sharp_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sharp_row.add_child(sharp_title)
 	_sharpness_value_label = Label.new()

@@ -77,7 +77,9 @@ At the start and after a change of backend, resolution or scale, FSR 2 draws for
 | `MLUpscaler.version(backend)` | Name and version. |
 | `MLUpscaler.diagnostics()` | Text for a bug report. |
 
-The viewport's `fsr_sharpness` works for FSR 3.1 and 4. XeSS, DLSS and MetalFX have no sharpening. While MetalFX draws, `fsr_auto_exposure`, the two cut options and the transparency mask have no effect.
+The viewport's `fsr_sharpness` works for FSR 3.1, FSR 4 and MetalFX: 0 is the sharpest, 2 turns it off. XeSS and DLSS have no sharpening.
+
+Godot gives MetalFX no information about transparent things and does not sharpen its picture, so rain and other particles blur over several frames. With `backend = METALFX` the addon adds both. `fsr_auto_exposure` has no effect on MetalFX.
 
 ![Trails behind glass with and without the transparency mask](demo/comparison_mask.png)
 

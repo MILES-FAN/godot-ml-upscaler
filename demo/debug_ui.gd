@@ -423,20 +423,17 @@ func _build_scene_section() -> void:
 
 func _build_options_section() -> void:
 	_body.add_child(_section_label("Options"))
-	var driver_title := _section_label("Renderer (Relaunches)")
-	_body.add_child(driver_title)
-	var driver_group := ButtonGroup.new()
-	var driver_row := HBoxContainer.new()
-	_body.add_child(driver_row)
-	var other: Array = ["metal", "Metal"] if OS.has_feature("macos") else ["d3d12", "Direct3D 12"]
-	for item: Array in [["vulkan", "Vulkan"], other]:
-		var driver_key: String = item[0]
-		var btn := _make_group_button(item[1], driver_group, driver_selected.emit.bind(driver_key))
-		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if driver_key == "d3d12" and not OS.has_feature("windows"):
-			btn.disabled = true
-		driver_row.add_child(btn)
-		_driver_buttons[driver_key] = btn
+	if OS.has_feature("windows"): # elsewhere there is only one that the upscalers run on
+		_body.add_child(_section_label("Renderer (Relaunches)"))
+		var driver_group := ButtonGroup.new()
+		var driver_row := HBoxContainer.new()
+		_body.add_child(driver_row)
+		for item: Array in [["vulkan", "Vulkan"], ["d3d12", "Direct3D 12"]]:
+			var driver_key: String = item[0]
+			var btn := _make_group_button(item[1], driver_group, driver_selected.emit.bind(driver_key))
+			btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			driver_row.add_child(btn)
+			_driver_buttons[driver_key] = btn
 
 	_mask_check = _make_checkbox("Transparency Mask", mask_toggled.emit)
 	_body.add_child(_mask_check)

@@ -21,4 +21,5 @@ window/size/viewport_height=1080
 
 [rendering]
 
+anti_aliasing/quality/use_debanding=true
 textures/vram_compression/import_etc2_astc=true

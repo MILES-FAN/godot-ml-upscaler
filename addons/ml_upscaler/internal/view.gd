@@ -11,7 +11,8 @@ const Passes := preload("passes.gd")
 const MODE_ENGINE := RenderingServer.VIEWPORT_SCALING_3D_MODE_FSR2
 const MODE_OURS := RenderingServer.VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL
 const MODE_PLAIN := RenderingServer.VIEWPORT_SCALING_3D_MODE_BILINEAR # see swap
-## Frames a new size must last before a context is made for it, so that dragging a window makes one and not fifty.
+## Frames a new output size must last before a context is made for it, so that dragging a window makes one and not fifty.
+## A new render scale alone has nothing to wait for.
 const SETTLE_FRAMES := 12
 const LONG_AGO := -10
 ## Values of [member Wish.backend] next to those of Bridge.Backend.
@@ -197,8 +198,9 @@ func _has_upscaler(buffers: RenderSceneBuffersRD, passes: Passes) -> bool:
 		_retire()
 	var loaded := backend != FSR3_SHADERS or passes.fsr3_shaders.ready(passes.rd)
 	if _sizes != sizes:
+		if _sizes.z != sizes.z or _sizes.w != sizes.w:
+			_sizes_since = frame
 		_sizes = sizes
-		_sizes_since = frame
 	if _task >= 0 or not loaded or _refused_sizes == sizes or frame - _sizes_since < SETTLE_FRAMES:
 		return false
 	if backend == FSR3_SHADERS:

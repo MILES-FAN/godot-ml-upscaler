@@ -39,9 +39,10 @@ struct ContextRequest {
 	uint32_t output_w, output_h;
 	uint32_t kind; // 0 = XeSS, 1 = FSR 3.1, 2 = FSR 4, 3 = DLSS
 	uint32_t fixed_exposure; // FSR: 1 = takes the colours as they are
+	uint32_t dlss_preset; // DLSS: 0 = default, 1..26 = A..Z (NVSDK_NGX_DLSS_Hint_Render_Preset)
 };
 #pragma pack(pop)
-static_assert(sizeof(Job) == 148 && sizeof(ContextRequest) == 48, "layout known to internal/passes.gd and internal/bridge.gd");
+static_assert(sizeof(Job) == 148 && sizeof(ContextRequest) == 52, "layout known to internal/passes.gd and internal/bridge.gd");
 
 static const uint32_t MARKER[4] = { 0x584d4c55u, 0x9e3779b9u, 0x7f4a7c15u, 0xc2b2ae35u }; // also in internal/passes.gd
 

@@ -74,6 +74,7 @@ struct DlssContext {
 	uint32_t output_w, output_h;
 	int quality;
 	int flags;
+	uint32_t preset;
 };
 
 static struct {
@@ -273,14 +274,17 @@ static bool create(const ContextRequest &rq, Context &c) {
 		set_error("not Godot's Vulkan device");
 		return false;
 	}
-	c.min_w = (rq.output_w + 2) / 3;
-	c.min_h = (rq.output_h + 2) / 3;
-	c.max_w = rq.output_w;
-	c.max_h = rq.output_h;
-	if (rq.render_w < c.min_w || rq.render_h < c.min_h || rq.render_w > c.max_w || rq.render_h > c.max_h) {
+	const uint32_t min_w = (rq.output_w + 2) / 3;
+	const uint32_t min_h = (rq.output_h + 2) / 3;
+	if (rq.render_w < min_w || rq.render_h < min_h || rq.render_w > rq.output_w || rq.render_h > rq.output_h) {
 		set_error("DLSS cannot upscale %ux%u to %ux%u", rq.render_w, rq.render_h, rq.output_w, rq.output_h);
 		return false;
 	}
+	// CreateFeature binds exact Width/Height and PerfQualityValue, so recreate whenever render size changes.
+	c.min_w = rq.render_w;
+	c.min_h = rq.render_h;
+	c.max_w = rq.render_w;
+	c.max_h = rq.render_h;
 	uint32_t r = ensure_init(rq, c.device);
 	if (ngx_failed(r)) {
 		if (!g_crashed) {
@@ -328,6 +332,7 @@ static bool create(const ContextRequest &rq, Context &c) {
 	dc->output_h = rq.output_h;
 	dc->quality = pick_quality(rq.render_w, rq.render_h, rq.output_w, rq.output_h);
 	dc->flags = NGX_DLSS_FLAG_IS_HDR | NGX_DLSS_FLAG_MV_LOW_RES | NGX_DLSS_FLAG_DEPTH_INVERTED | NGX_DLSS_FLAG_AUTO_EXPOSURE;
+	dc->preset = rq.dlss_preset;
 	c.library = dc;
 	return true;
 }
@@ -389,6 +394,15 @@ static int record(Context &c, const Job &j, void *cmd) {
 			p->Set("DLSS.Feature.Create.Flags", dc->flags);
 			p->Set("CreationNodeMask", 1u);
 			p->Set("VisibilityNodeMask", 1u);
+			if (dc->preset > 0) {
+				const unsigned int preset = (unsigned int)dc->preset;
+				p->Set("DLSS.Hint.Render.Preset.DLAA", preset);
+				p->Set("DLSS.Hint.Render.Preset.Quality", preset);
+				p->Set("DLSS.Hint.Render.Preset.Balanced", preset);
+				p->Set("DLSS.Hint.Render.Preset.Performance", preset);
+				p->Set("DLSS.Hint.Render.Preset.UltraPerformance", preset);
+				p->Set("DLSS.Hint.Render.Preset.UltraQuality", preset);
+			}
 			return (int)(g_d3d12
 					? ngx.d3d12_create(cmd, NGX_FEATURE_SUPER_SAMPLING, p, &dc->handle)
 					: ngx.vk_create1((VkDevice)dc->device, (VkCommandBuffer)cmd, NGX_FEATURE_SUPER_SAMPLING, p, &dc->handle));
@@ -398,6 +412,9 @@ static int record(Context &c, const Job &j, void *cmd) {
 				set_error("DLSS CreateFeature returned 0x%08x", cr);
 			}
 			return -1;
+		}
+		if (dc->preset > 0) {
+			report("DLSS preset: %u\n", dc->preset);
 		}
 	}
 	const uint32_t er = (uint32_t)guarded(DLSS, [&] {

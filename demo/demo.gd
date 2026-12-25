@@ -1,5 +1,6 @@
 extends Node3D
-## Shows the upscaler and measures it. Keys: 1 XeSS, 2 FSR 3.1, 3 FSR 4, 4 the engine's FSR 2, 5 bilinear, 6 native.
+## Shows the upscaler and measures it. Keys: 1 XeSS, 2 FSR 3.1, 3 FSR 4, 4 the engine's FSR 2, 5 bilinear, 6 native,
+## H toggle debug panel, Space pause/resume, . step one frame.
 ## Modes: xess, fsr3, fsr4, fsr2, bilinear, native, reference.
 ## For tests:  godot --path . --fixed-fps 60 -- --mode=xess --scale=0.667 --shots=<folder> [--static] [--frames=300]
 ## --fixedexposure turns off FSR's own exposure.
@@ -9,17 +10,27 @@ extends Node3D
 ## --glass adds glass and particles, --glass=hidden the same scene without them (to find the pixels they cover).
 ## Everything that moves depends on the frame number alone, so pictures of two runs can be compared.
 
+const DebugUI := preload("debug_ui.gd")
+const DEBUG_MENU_SCENE := "res://demo/debug_menu/addons/debug_menu/debug_menu.tscn"
 const BACKENDS := {"xess": MLUpscaler.Backend.XESS, "fsr3": MLUpscaler.Backend.FSR3, "fsr4": MLUpscaler.Backend.FSR4}
 
 var upscaler: MLUpscaler
+var render_viewport: Viewport
 var camera := Camera3D.new()
+var scene_root: Node3D
 var movers: Array[Node3D] = []
 var moving_glass: Node3D
 var particles: GPUParticles3D
 var complex: Node3D
-var label: Label
-var options := {"mode": "xess", "scale": "0.667", "frames": "300", "shots": "", "static": "", "resize": "", "glass": "", "nomask": "", "ab": "", "scene": "", "every": "", "fixedexposure": ""}
+var debug_ui: DebugUI
+var debug_menu: CanvasLayer
+var options := {"mode": "xess", "scale": "0.667", "outscale": "1.0", "frames": "300", "shots": "", "static": "", "resize": "", "glass": "", "nomask": "", "ab": "", "scene": "", "every": "", "fixedexposure": ""}
 var frame := 0
+var sim_frame := 0
+var paused := false
+var glass_enabled := true
+var mask_enabled := true
+var output_scale := 1.0
 var gpu_times: Array[float] = []
 var ab_times: Array = [[], []] # GPU time without and with the mask
 
@@ -29,50 +40,281 @@ func _ready() -> void:
 		var parts := arg.trim_prefix("--").split("=", true, 1)
 		options[parts[0]] = parts[1] if parts.size() > 1 else "1"
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED if options.shots else DisplayServer.VSYNC_ENABLED)
-	if options.scene: # complex or storm: a scene of its own
-		add_child(camera)
-		complex = load("res://demo/%s/%s_scene.gd" % [options.scene, options.scene]).new()
-		add_child(complex)
-		complex.setup(options.glass != "hidden")
-	else:
-		_build_scene()
-	var viewport := get_viewport()
+	paused = options.static != ""
+	glass_enabled = options.glass != "hidden" and (options.glass != "" or options.scene != "" or options.shots == "")
+	mask_enabled = options.nomask == ""
+	output_scale = clampf(float(options.outscale), 0.25, 1.0)
+	render_viewport = get_viewport()
+	add_child(camera)
+	camera.current = true
+	if not options.shots:
+		get_window().size_changed.connect(_update_render_target_size)
+		_update_render_target_size()
+	_load_scene()
 
 	_add_upscaler()
-	_set_mode(options.mode)
-	RenderingServer.viewport_set_measure_render_time(viewport.get_viewport_rid(), true)
+	set_mode(options.mode)
+	RenderingServer.viewport_set_measure_render_time(render_viewport.get_viewport_rid(), true)
 	if options.shots:
 		var reason := MLUpscaler.unavailable_reason(upscaler.backend)
 		print("MLUpscaler: ", "available" if reason == "" else reason)
 	else:
-		label = Label.new()
-		add_child(label)
+		_setup_debug_ui()
+
+
+func _update_render_target_size() -> void:
+	if options.shots:
+		return
+	var win := get_window()
+	var win_size := win.size
+	if win_size.x <= 0 or win_size.y <= 0:
+		return
+	if output_scale >= 0.999:
+		win.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+		win.content_scale_size = win_size
+	else:
+		var target := Vector2i(
+			maxi(roundi(win_size.x * output_scale) & ~1, 64),
+			maxi(roundi(win_size.y * output_scale) & ~1, 64)
+		)
+		win.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+		win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE
+		win.content_scale_size = target
+	_sync_debug_ui()
+
+
+func _render_target_size() -> Vector2i:
+	var win := get_window()
+	if win.content_scale_mode == Window.CONTENT_SCALE_MODE_VIEWPORT and win.content_scale_size.x > 0 and win.content_scale_size.y > 0:
+		return win.content_scale_size
+	return Vector2i(get_viewport().get_visible_rect().size)
+
+
+func _setup_debug_ui() -> void:
+	debug_ui = DebugUI.new()
+	add_child(debug_ui)
+	debug_ui.mode_selected.connect(set_mode)
+	debug_ui.output_scale_changed.connect(set_output_scale)
+	debug_ui.scale_changed.connect(set_scale_value)
+	debug_ui.scene_selected.connect(set_scene)
+	debug_ui.glass_toggled.connect(set_glass)
+	debug_ui.pause_toggled.connect(set_paused)
+	debug_ui.step_requested.connect(step_frame)
+	debug_ui.reset_frame_requested.connect(reset_frame)
+	debug_ui.mask_toggled.connect(set_transparency_mask)
+	debug_ui.auto_exposure_toggled.connect(set_fsr_auto_exposure)
+	debug_ui.sharpness_changed.connect(set_fsr_sharpness)
+	debug_ui.vsync_toggled.connect(set_vsync)
+	debug_ui.reset_history_requested.connect(reset_history)
+	debug_ui.diagnostics_requested.connect(_push_diagnostics)
+	if ResourceLoader.exists(DEBUG_MENU_SCENE):
+		debug_menu = (load(DEBUG_MENU_SCENE) as PackedScene).instantiate() as CanvasLayer
+		add_child(debug_menu)
+		debug_menu.style = debug_menu.Style.VISIBLE_DETAILED
+	_sync_debug_ui()
+
+
+func _refresh_debug_menu() -> void:
+	if debug_menu and not debug_menu.thread.is_alive():
+		debug_menu.call_deferred(&"update_settings_label")
+
+
+func _sync_debug_ui() -> void:
+	if not debug_ui or not render_viewport:
+		return
+	var target_size := _render_target_size()
+	var source_scale := render_viewport.scaling_3d_scale
+	var source_size := Vector2i(maxi(roundi(target_size.x * source_scale), 1), maxi(roundi(target_size.y * source_scale), 1))
+	debug_ui.apply_state({
+		"mode": options.mode,
+		"scene": options.scene,
+		"output_scale": output_scale,
+		"target_size": target_size,
+		"source_size": source_size,
+		"scale": float(options.scale),
+		"glass": glass_enabled,
+		"paused": paused,
+		"mask": mask_enabled,
+		"auto_exposure": upscaler.fsr_auto_exposure,
+		"vsync": DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED,
+		"sharpness": render_viewport.fsr_sharpness,
+	})
+	_refresh_debug_menu()
+
+
+func _push_diagnostics() -> void:
+	if not debug_ui:
+		return
+	var lines: PackedStringArray = [
+		"Godot: %s" % Engine.get_version_info().string,
+		"GPU: %s" % RenderingServer.get_video_adapter_name(),
+		"XeSS: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.XESS), _backend_status(MLUpscaler.Backend.XESS)],
+		"FSR 3.1: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.FSR3), _backend_status(MLUpscaler.Backend.FSR3)],
+		"FSR 4: %s (%s)" % [MLUpscaler.version(MLUpscaler.Backend.FSR4), _backend_status(MLUpscaler.Backend.FSR4)],
+		"",
+		MLUpscaler.diagnostics(),
+	]
+	debug_ui.set_diagnostics_text("\n".join(lines))
+
+
+static func _backend_status(which: MLUpscaler.Backend) -> String:
+	var reason := MLUpscaler.unavailable_reason(which)
+	return "available" if reason == "" else reason
 
 
 ## This is all a game needs, next to FSR 2 as the viewport's scaling mode.
 func _add_upscaler() -> void:
 	upscaler = MLUpscaler.new()
 	upscaler.fsr_auto_exposure = not options.fixedexposure
-	upscaler.attach(get_viewport())
+	upscaler.transparency_mask.enabled = mask_enabled
+	upscaler.attach(render_viewport)
 	var compositor := Compositor.new()
-	compositor.compositor_effects = [upscaler] if options.nomask else [upscaler.transparency_mask, upscaler]
+	compositor.compositor_effects = [upscaler] if (options.shots and options.nomask) else [upscaler.transparency_mask, upscaler]
 	camera.compositor = compositor
 
 
-func _set_mode(mode: String) -> void:
+func _load_scene() -> void:
+	if scene_root:
+		remove_child(scene_root)
+		scene_root.queue_free()
+	movers.clear()
+	moving_glass = null
+	particles = null
+	complex = null
+	camera.transform = Transform3D.IDENTITY
+	scene_root = Node3D.new()
+	add_child(scene_root)
+	if options.scene: # complex or storm: a scene of its own
+		complex = load("res://demo/%s/%s_scene.gd" % [options.scene, options.scene]).new()
+		scene_root.add_child(complex)
+		complex.setup(glass_enabled)
+	else:
+		_build_scene()
+	_apply_scene_time(0 if options.shots else sim_frame)
+	if upscaler:
+		upscaler.reset_history()
+
+
+func _apply_scene_time(t: int) -> void:
+	if complex:
+		complex.set_time(t)
+		camera.transform = complex.camera_transform(t)
+	else:
+		_move_simple_scene(t)
+
+
+func set_mode(mode: String) -> void:
 	options.mode = mode
-	var viewport := get_viewport()
 	upscaler.active = BACKENDS.has(mode)
 	upscaler.backend = BACKENDS.get(mode, upscaler.backend)
-	viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if mode in ["bilinear", "native", "reference"] else Viewport.SCALING_3D_MODE_FSR2
-	viewport.scaling_3d_scale = {"native": 1.0, "reference": 2.0}.get(mode, float(options.scale))
-	viewport.msaa_3d = Viewport.MSAA_8X if mode == "reference" else Viewport.MSAA_DISABLED
+	render_viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if mode in ["bilinear", "native", "reference"] else Viewport.SCALING_3D_MODE_FSR2
+	render_viewport.scaling_3d_scale = {"native": 1.0, "reference": 2.0}.get(mode, float(options.scale))
+	render_viewport.msaa_3d = Viewport.MSAA_8X if mode == "reference" else Viewport.MSAA_DISABLED
+	_sync_debug_ui()
+
+
+func set_output_scale(value: float) -> void:
+	output_scale = clampf(value, 0.25, 1.0)
+	options.outscale = "%.3f" % output_scale
+	_update_render_target_size()
+
+
+func set_scale_value(value: float) -> void:
+	options.scale = "%.3f" % clampf(value, 0.33, 1.0)
+	if not (options.mode in ["native", "reference"]):
+		render_viewport.scaling_3d_scale = float(options.scale)
+	_sync_debug_ui()
+
+
+func set_scene(scene_name: String) -> void:
+	if options.scene == scene_name:
+		return
+	options.scene = scene_name
+	_load_scene()
+	_sync_debug_ui()
+
+
+func set_glass(enabled: bool) -> void:
+	if glass_enabled == enabled:
+		return
+	glass_enabled = enabled
+	options.glass = "1" if enabled else "hidden"
+	_load_scene()
+	_sync_debug_ui()
+
+
+func set_paused(value: bool) -> void:
+	paused = value
+	_sync_debug_ui()
+
+
+func step_frame(delta_frames := 1) -> void:
+	paused = true
+	sim_frame = maxi(sim_frame + delta_frames, 0)
+	_apply_scene_time(sim_frame)
+	_sync_debug_ui()
+
+
+func reset_frame() -> void:
+	sim_frame = 0
+	_apply_scene_time(0)
+	if complex and complex.has_method(&"restart_particles"):
+		complex.restart_particles()
+	elif particles:
+		particles.restart()
+	if upscaler:
+		upscaler.reset_history()
+	_sync_debug_ui()
+
+
+func set_transparency_mask(enabled: bool) -> void:
+	mask_enabled = enabled
+	if upscaler:
+		upscaler.transparency_mask.enabled = enabled
+	_sync_debug_ui()
+
+
+func set_fsr_auto_exposure(enabled: bool) -> void:
+	if upscaler:
+		upscaler.fsr_auto_exposure = enabled
+	_sync_debug_ui()
+
+
+func set_fsr_sharpness(value: float) -> void:
+	render_viewport.fsr_sharpness = clampf(value, 0.0, 2.0)
+	_sync_debug_ui()
+
+
+func set_vsync(enabled: bool) -> void:
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if enabled else DisplayServer.VSYNC_DISABLED)
+	_sync_debug_ui()
+
+
+func reset_history() -> void:
+	if upscaler:
+		upscaler.reset_history()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
+	if not event.is_pressed() or event.is_echo():
+		return
+	if event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+		return
+	if get_viewport().gui_get_focus_owner() is TextEdit:
+		return
 	var modes := {KEY_1: "xess", KEY_2: "fsr3", KEY_3: "fsr4", KEY_4: "fsr2", KEY_5: "bilinear", KEY_6: "native"}
-	if event.is_pressed() and modes.has(event.keycode):
-		_set_mode(modes[event.keycode])
+	if modes.has(event.keycode):
+		set_mode(modes[event.keycode])
+	elif debug_ui:
+		match event.keycode:
+			KEY_H:
+				debug_ui.toggle_panel()
+			KEY_SPACE:
+				set_paused(not paused)
+			KEY_PERIOD:
+				step_frame(1)
+			_:
+				pass
 
 
 func _process(_delta: float) -> void:
@@ -81,23 +323,31 @@ func _process(_delta: float) -> void:
 		return # compare an upscaler only once it runs
 	frame += 1
 	var last := int(options.frames)
-	# A test stands still except for its last 60 frames: time to load, then motion with a full history.
-	var t := frame if not options.shots else maxi(frame - (last - 60), 0)
-	if options.static:
-		t = 0
-	if complex:
-		complex.set_time(t)
-		camera.transform = complex.camera_transform(t)
-		if options.shots and frame == last - 59:
-			complex.restart_particles()
+	var t := 0
+	if options.shots:
+		# A test stands still except for its last 60 frames: time to load, then motion with a full history.
+		t = 0 if options.static else maxi(frame - (last - 60), 0)
 	else:
-		_move_simple_scene(t)
-		if particles and options.shots and frame == last - 59:
+		if not paused:
+			sim_frame += 1
+		t = sim_frame
+	_apply_scene_time(t)
+	if options.shots and frame == last - 59:
+		if complex:
+			complex.restart_particles()
+		elif particles:
 			particles.restart() # the same particles in every run
 	var viewport := get_viewport()
 	if not options.shots:
-		label.text = "%s (%s)  %d fps  GPU %.1f ms" % [options.mode, upscaler.current_name(viewport), Engine.get_frames_per_second(),
-				RenderingServer.viewport_get_measured_render_time_gpu(viewport.get_viewport_rid())]
+		var target_size := _render_target_size()
+		var win_size := get_window().size
+		var source_scale := render_viewport.scaling_3d_scale
+		var source_size := Vector2i(maxi(roundi(target_size.x * source_scale), 1), maxi(roundi(target_size.y * source_scale), 1))
+		var unavailable: String = MLUpscaler.unavailable_reason(BACKENDS[options.mode]) if BACKENDS.has(options.mode) else ""
+		debug_ui.update_stats(options.mode, upscaler.current_name(render_viewport), source_size, target_size, win_size,
+				output_scale, source_scale, Engine.get_frames_per_second(),
+				RenderingServer.viewport_get_measured_render_time_gpu(render_viewport.get_viewport_rid()),
+				sim_frame, unavailable)
 		return
 	if options.resize:
 		_stress()
@@ -132,19 +382,19 @@ func _stress() -> void:
 		140: viewport.scaling_3d_scale = 0.5
 		200: viewport.scaling_3d_scale = 0.25 # too small for XeSS
 		260: viewport.scaling_3d_scale = 0.77
-		320: _set_mode("fsr2")
-		360: _set_mode("fsr3")
+		320: set_mode("fsr2")
+		360: set_mode("fsr3")
 		420: get_window().size = Vector2i(1920, 1080)
-		500: _set_mode("xess") # straight from one library to the other
-		560: _set_mode("fsr3")
-		590: _set_mode("fsr4") # on most cards it is refused, and FSR 3.1 takes over
+		500: set_mode("xess") # straight from one library to the other
+		560: set_mode("fsr3")
+		590: set_mode("fsr4") # on most cards it is refused, and FSR 3.1 takes over
 		620: # the effect goes, the viewport stays
 			camera.compositor = null
 			upscaler = null
 		700:
 			_add_upscaler()
-			_set_mode(options.mode)
-		740: _set_mode("fsr3")
+			set_mode(options.mode)
+		740: set_mode("fsr3")
 		790: upscaler.fsr_auto_exposure = false
 	if frame % 60 == 59:
 		print("frame %d: %s scale %.2f, %s" % [frame, get_window().size, viewport.scaling_3d_scale, upscaler.current_name(viewport) if upscaler else "engine"])
@@ -171,12 +421,10 @@ func _finish() -> void:
 
 
 func _build_scene() -> void:
-	add_child(camera)
-	camera.current = true
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, 30, 0)
 	sun.shadow_enabled = true
-	add_child(sun)
+	scene_root.add_child(sun)
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = Sky.new()
@@ -184,7 +432,7 @@ func _build_scene() -> void:
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var world := WorldEnvironment.new()
 	world.environment = environment
-	add_child(world)
+	scene_root.add_child(world)
 
 	_box(Vector3(60, 0.1, 60), Vector3(0, -0.05, -20), _checker(Color(0.75, 0.75, 0.7), Color(0.25, 0.28, 0.3), 60.0))
 	for i in 24: # thin fence posts and wires: what upscalers find hard
@@ -201,9 +449,9 @@ func _build_scene() -> void:
 		mover.position = Vector3(-4.0 + 3.0 * i, 1.2, 2.0)
 		mover.rotation_degrees.x = 70
 		mover.material_override = _plain([Color.CRIMSON, Color.GOLD, Color.ROYAL_BLUE][i], 0.3)
-		add_child(mover)
+		scene_root.add_child(mover)
 		movers.append(mover)
-	if options.glass != "hidden" and (options.glass or not options.shots):
+	if glass_enabled:
 		_build_glass()
 
 
@@ -233,7 +481,7 @@ func _build_glass() -> void:
 	quad.material = spark
 	particles.draw_pass_1 = quad
 	particles.visibility_aabb = AABB(Vector3(-8, -8, -8), Vector3(16, 16, 16))
-	add_child(particles)
+	scene_root.add_child(particles)
 
 
 func _box(size: Vector3, where: Vector3, material: Material) -> MeshInstance3D:
@@ -242,7 +490,7 @@ func _box(size: Vector3, where: Vector3, material: Material) -> MeshInstance3D:
 	box.mesh.size = size
 	box.position = where
 	box.material_override = material
-	add_child(box)
+	scene_root.add_child(box)
 	return box
 
 

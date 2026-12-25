@@ -19,8 +19,8 @@ static func engine_has_it() -> bool:
 	return OS.has_feature("macos") or OS.has_feature("ios")
 
 
-## Whether this viewport uses something that View.swap breaks: it reads the scene's colour or depth after the upscaler, or
-## what the last frame left in the render buffers.
+## Whether this viewport uses something that View.swap breaks: it reads the scene's depth after the upscaler, or what the
+## last frame left in the render buffers.
 static func forbids_swap(viewport: Viewport) -> bool:
 	var camera := viewport.get_camera_3d()
 	var world := viewport.find_world_3d()

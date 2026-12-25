@@ -18,6 +18,7 @@ const FORMATS := {
 	&"mask": RenderingDevice.DATA_FORMAT_R8_UNORM, # 1 = the history is of no use here
 	&"layer0": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, # what the transparent things add, of this frame and the last in turns
 	&"layer1": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
+	&"color": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, # only in kept: the scene before the upscaler
 	&"output": RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT, # only in kept, and of the output size
 }
 const USAGE := RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice.TEXTURE_USAGE_CAN_COPY_TO_BIT
@@ -133,6 +134,15 @@ func make_job(buffers: RenderSceneBuffersRD, projection: Projection, jitter: Vec
 	job.far = projection.w.z / maxf(projection.z.z, 1e-9)
 	job.fov_y = 2.0 * atan(1.0 / absf(projection.y.y))
 	return job
+
+
+## The scene as it was before the upscaler. The engine makes its glow from it, so it must outlive a rebuild of the buffers.
+func save_color(buffers: RenderSceneBuffersRD) -> void:
+	_run(Shaders.COPY, [buffers.get_color_layer(0)], [_texture(buffers, &"color")], PackedByteArray(), buffers.get_internal_size())
+
+
+func restore_color(buffers: RenderSceneBuffersRD) -> void:
+	_run(Shaders.COPY, [_texture(buffers, &"color")], [buffers.get_color_layer(0)], PackedByteArray(), buffers.get_internal_size())
 
 
 ## Puts the finished picture where the engine looks for it.

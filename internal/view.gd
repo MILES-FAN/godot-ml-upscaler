@@ -5,10 +5,12 @@ extends RefCounted
 
 const Bridge := preload("bridge.gd")
 const Fsr3 := preload("fsr3.gd")
+const MetalFX := preload("metalfx.gd")
 const Passes := preload("passes.gd")
 
 const MODE_ENGINE := RenderingServer.VIEWPORT_SCALING_3D_MODE_FSR2
 const MODE_OURS := RenderingServer.VIEWPORT_SCALING_3D_MODE_METALFX_TEMPORAL
+const MODE_PLAIN := RenderingServer.VIEWPORT_SCALING_3D_MODE_BILINEAR # see swap
 ## Frames a new size must last before a context is made for it, so that dragging a window makes one and not fifty.
 const SETTLE_FRAMES := 12
 const LONG_AGO := -10
@@ -21,6 +23,7 @@ const FSR3_SHADERS := 100 # FSR 3.1 without a library
 class Wish:
 	var backend := NONE # NONE = the engine shall draw
 	var metalfx := false # the engine draws, and with MetalFX, whose mode looks like ours
+	var other_mode := false # the viewport is not set to FSR 2: whatever mode the buffers have, the engine chose it
 	var fixed_exposure := false
 	var dlss_preset := 0
 	var mip_bias := 0.0
@@ -52,6 +55,12 @@ var _refused_sizes := Vector4i.ZERO
 var _task := -1
 var _task_result: Array[int] = []
 
+## Where the engine has MetalFX built in, buffers in MODE_OURS would make it draw over our picture. There the scene is
+## drawn in MODE_PLAIN, and [method present] rebuilds the buffers in MODE_OURS when it is too late for MetalFX in this
+## frame but early enough for the engine to read our picture.
+var swap := MetalFX.engine_has_it()
+var _kept_for := 0 # the buffers whose textures passes.gd keeps for us
+var _passes: Passes
 var _buffers: WeakRef
 var _last_usable_frame := LONG_AGO
 
@@ -65,10 +74,12 @@ func _init(viewport: Viewport) -> void:
 func begin_frame(new_wish: Wish, passes: Passes) -> void:
 	frame += 1
 	wish = new_wish
+	_passes = passes
 	_collect_context()
 	if wish.metalfx: # the engine has set the buffers up for it: hands off
 		running = false
 		_retire()
+		_drop_kept()
 		return
 	if wish.backend != NONE and _task < 0 and (backend != wish.backend or _fixed_exposure != wish.fixed_exposure or _dlss_preset != wish.dlss_preset):
 		_retire()
@@ -79,18 +90,29 @@ func begin_frame(new_wish: Wish, passes: Passes) -> void:
 	var buffers := _get_buffers()
 	if buffers == null:
 		running = false
+		_drop_kept()
 		return
 	var mode := buffers.get_scaling_3d_mode()
-	running = running and mode == MODE_OURS # false when the engine has set the buffers up again
+	# False when the engine has set the buffers up again.
+	running = running and not wish.other_mode and (mode == MODE_OURS or swap and mode == MODE_PLAIN)
 	var ready := _may_run() and _has_upscaler(buffers, passes)
 	if running and not ready:
 		_configure(buffers, MODE_ENGINE)
 		running = false
 	elif ready and not running and mode == MODE_ENGINE:
-		_configure(buffers, MODE_OURS)
-		_create_output(buffers)
+		if swap:
+			_kept_for = buffers.get_instance_id()
+			passes.keep(_kept_for)
+		else:
+			_configure(buffers, MODE_OURS)
+			_create_output(buffers)
 		running = true
 		reset = true
+		last_mask_frame = LONG_AGO
+	if running and swap and mode != MODE_PLAIN:
+		_configure(buffers, MODE_PLAIN)
+	elif not running:
+		_drop_kept()
 
 
 ## Inside a frame: these are the buffers it is drawn with, and whether its camera suits the upscalers.
@@ -101,15 +123,35 @@ func see(buffers: RenderSceneBuffersRD, usable: bool) -> void:
 		_last_usable_frame = frame
 
 
+## The mode of the buffers while the engine draws a scene that is ours to upscale.
+static func drawing_mode() -> RenderingServer.ViewportScaling3DMode:
+	return MODE_PLAIN if MetalFX.engine_has_it() else MODE_OURS
+
+
+## After the upscaler, still inside the frame. The scene's own colour and depth are gone afterwards.
+func present(buffers: RenderSceneBuffersRD) -> void:
+	if swap:
+		_configure(buffers, MODE_OURS)
+		_create_output(buffers)
+		_passes.hand_over(buffers)
+
+
 ## The viewport may live on without the effect: the engine upscales it again.
 func release() -> void:
 	if _task >= 0:
 		_finish_task()
 	var buffers := _get_buffers()
-	if running and buffers and buffers.get_scaling_3d_mode() == MODE_OURS:
+	if running and buffers and buffers.get_scaling_3d_mode() in [MODE_OURS, drawing_mode()]:
 		_configure(buffers, MODE_ENGINE)
 	running = false
 	_retire()
+	_drop_kept()
+
+
+func _drop_kept() -> void:
+	if _kept_for != 0:
+		_passes.drop(_kept_for)
+		_kept_for = 0
 
 
 func _may_run() -> bool:

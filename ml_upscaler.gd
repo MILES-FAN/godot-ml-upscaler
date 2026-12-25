@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 class_name MLUpscaler
 extends CompositorEffect
-## Intel XeSS, AMD FSR 3.1 and FSR 4 upscaling for stock Godot, Forward+.
-## XeSS, FSR 4 and AMD's own build of FSR 3.1 exist for Windows alone, on Vulkan or Direct3D 12. Elsewhere FSR 3.1 runs as
+## Intel XeSS, AMD FSR 3.1, AMD FSR 4 and NVIDIA DLSS upscaling for stock Godot, Forward+.
+## XeSS, FSR 4, DLSS and AMD's own build of FSR 3.1 exist for Windows alone, on Vulkan or Direct3D 12. Elsewhere FSR 3.1 runs as
 ## compute shaders, except on Apple systems that have MetalFX Temporal: there the engine draws with that.
 ##
 ## Put [member transparency_mask] and then this into the effects of a [Compositor], call [method attach] for the viewport
@@ -108,7 +108,7 @@ func _init() -> void:
 	access_resolved_depth = true
 	needs_motion_vectors = true
 	enabled = false
-	_ours = unavailable_reason(Backend.XESS) == "" or unavailable_reason(Backend.FSR3) == ""
+	_ours = unavailable_reason(Backend.XESS) == "" or unavailable_reason(Backend.FSR3) == "" or unavailable_reason(Backend.DLSS) == ""
 	if _ours:
 		RenderingServer.call_on_render_thread(_passes.set_up)
 	if _ours or _MetalFX.supported():
@@ -173,7 +173,7 @@ func _wish_for(viewport: Viewport) -> _View.Wish:
 	if active and not wish.metalfx and not viewport.use_xr and viewport.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2 \
 			and viewport.scaling_3d_scale <= 1.0:
 		wish.backend = _choose_backend()
-	wish.fixed_exposure = wish.backend != Backend.XESS and not fsr_auto_exposure
+	wish.fixed_exposure = (wish.backend == Backend.FSR3 or wish.backend == Backend.FSR4) and not fsr_auto_exposure
 	wish.mip_bias = log(viewport.scaling_3d_scale) / log(2.0) + viewport.texture_mipmap_bias # as the engine does for FSR 2
 	wish.anisotropy = viewport.anisotropic_filtering_level
 	wish.delta = viewport.get_process_delta_time()

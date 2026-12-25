@@ -37,7 +37,7 @@ struct ContextRequest {
 	uint64_t instance, physical, device; // of Direct3D the command queue, adapter and device
 	uint32_t render_w, render_h;
 	uint32_t output_w, output_h;
-	uint32_t kind; // 0 = XeSS, 1 = FSR 3.1, 2 = FSR 4
+	uint32_t kind; // 0 = XeSS, 1 = FSR 3.1, 2 = FSR 4, 3 = DLSS
 	uint32_t fixed_exposure; // FSR: 1 = takes the colours as they are
 };
 #pragma pack(pop)
@@ -82,7 +82,8 @@ struct Backend {
 	int (*record)(Context &c, const Job &job, void *cmd); // VkCommandBuffer or ID3D12GraphicsCommandList *; below 0 = failed
 	bool *crashed; // a call raised an exception: the library is not called again
 };
-extern const Backend XESS, FSR3, FSR4;
+extern const Backend XESS, FSR3, FSR4, DLSS;
+void dlss_shutdown(void *device);
 
 // An access violation in a library must not take the game down.
 template <typename F>

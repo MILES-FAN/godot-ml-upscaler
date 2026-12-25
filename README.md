@@ -30,6 +30,8 @@ Clone with submodules (`git clone --recurse-submodules`), open the project once 
 
 ![The storm demo scene](demo/storm.png)
 
+![The street demo scene](demo/street.png)
+
 The overlay lets you switch upscalers, render target and source resolution percentages, scenes (`Simple`, `Complex`, `Storm`), effects of the engine in the last two (bloom, depth of field, SSR, SSIL, auto exposure, volumetric fog), transparency mask, FSR auto-exposure, DLSS preset, sharpness, VSync, and fullscreen, while showing upscale GPU latency.
 
 The overlay lists the upscalers that can run on your system, next to the engine's FSR 2, MetalFX Spatial (macOS), bilinear and native for comparison. Keys: `1` to `9` choose a mode by its number in the overlay, `H` toggle overlay, `Space` pause, `.` step one frame, `F11` fullscreen, `F3` performance graphs. Command-line options (`-- --scene=complex`, `-- --scene=storm`, etc.) are listed at the top of `demo/demo.gd`.
@@ -107,7 +109,8 @@ PSNR compares with a supersampled reference; higher is better. On a slow GPU the
 - On Direct3D 12 the addon hooks the command list inside the game's own process. Overlays, capture tools and anti-cheat software do similar things and have not been tested with it. If the hook is lost, FSR 3.1 as shaders takes over.
 - On Linux and macOS the addon has been tested much less than on Windows.
 - Godot 4.7 prints "No GDExtension library found" at every start on macOS and Linux, and a warning when exporting for them. Both are harmless; 4.8 does not.
-- Exported games have not been tested.
+- Exporting for Windows: Godot puts the addon's DLLs beside the game's `.exe`, and they have to stay there. `nvngx_dlss.dll` is not among them. For DLSS, place it beside the `.exe` yourself; without it the game runs, and FSR 3.1 takes the place of DLSS.
+- Exporting for macOS on Apple silicon needs the project setting `rendering/textures/vram_compression/import_etc2_astc`.
 
 If the game does not start, turn the addon off with the command-line argument `--no-ml-upscaler` or the environment variable `ML_UPSCALER_OFF=1`.
 

@@ -4,5 +4,6 @@ CLAUDE.md
 AGENTS.md
 demo/report/
 tools/
+build/
 addons/ml_upscaler/bin/nvngx_dlss.dll
 

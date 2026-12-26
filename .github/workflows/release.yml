@@ -1,0 +1,359 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  GODOT_VERSION: "4.8"
+  GODOT_TAG: "4.8-stable"
+  GODOT_TEMPLATE_DIR: "4.8.stable"
+
+jobs:
+  meta:
+    name: Prepare release metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      title: ${{ steps.meta.outputs.title }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      is_nightly: ${{ steps.meta.outputs.is_nightly }}
+    steps:
+      - name: Determine release version
+        id: meta
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+            echo "version=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "title=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "is_nightly=false" >> "$GITHUB_OUTPUT"
+            if [[ "${TAG}" == *-* ]]; then
+              echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "version=nightly" >> "$GITHUB_OUTPUT"
+            echo "tag=nightly" >> "$GITHUB_OUTPUT"
+            echo "title=Nightly (master)" >> "$GITHUB_OUTPUT"
+            echo "is_nightly=true" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-linux-windows-addon:
+    name: Build Addon, Windows & Linux
+    needs: meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: true
+
+      - name: Verify Git LFS DLLs and clean binaries
+        run: |
+          test -f addons/ml_upscaler/bin/libxess.dll
+          size=$(stat -c%s addons/ml_upscaler/bin/libxess.dll)
+          echo "libxess.dll size: ${size} bytes"
+          if [ "$size" -lt 1000000 ]; then
+            echo "::error::Git LFS binaries were not downloaded (libxess.dll is only ${size} bytes)."
+            exit 1
+          fi
+          if [ -f addons/ml_upscaler/bin/nvngx_dlss.dll ]; then
+            echo "::error::nvngx_dlss.dll must not be bundled."
+            exit 1
+          fi
+
+      - name: Cache Godot ${{ env.GODOT_TAG }} (Linux)
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/godot/${{ env.GODOT_TAG }}
+            ~/.local/share/godot/export_templates/${{ env.GODOT_TEMPLATE_DIR }}
+          key: godot-linux-${{ env.GODOT_TAG }}-v1
+
+      - name: Install Godot ${{ env.GODOT_TAG }} and export templates
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/godotengine/godot/releases/download/${GODOT_TAG}"
+          mkdir -p "$HOME/.cache/godot/${GODOT_TAG}" "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+
+          curl -fSL --retry 3 "${BASE_URL}/Godot_v${GODOT_TAG}_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -oq /tmp/godot.zip -d "$HOME/.cache/godot/${GODOT_TAG}"
+          chmod +x "$HOME/.cache/godot/${GODOT_TAG}/Godot_v${GODOT_TAG}_linux.x86_64"
+          rm -f /tmp/godot.zip
+
+          curl -fSL --retry 3 "${BASE_URL}/Godot_v${GODOT_TAG}_export_templates.tpz" -o /tmp/templates.tpz
+          unzip -oq /tmp/templates.tpz -d /tmp/godot_templates
+          mv /tmp/godot_templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          rm -rf /tmp/templates.tpz /tmp/godot_templates
+
+      - name: Import project resources
+        run: |
+          "$HOME/.cache/godot/${GODOT_TAG}/Godot_v${GODOT_TAG}_linux.x86_64" --headless --path . --import
+
+      - name: Prepare license bundle
+        run: |
+          set -euo pipefail
+          mkdir -p build/licenses
+          cp addons/ml_upscaler/licenses/* build/licenses/
+          cp LICENSE build/licenses/ml_upscaler_LICENSE.txt
+          cp demo/debug_menu/LICENSE.md build/licenses/godot-debug-menu_LICENSE.md
+          {
+            curl -fSL --retry 3 "https://raw.githubusercontent.com/godotengine/godot/${GODOT_TAG}/LICENSE.txt"
+            printf "\n\n"
+            curl -fSL --retry 3 "https://raw.githubusercontent.com/godotengine/godot/${GODOT_TAG}/COPYRIGHT.txt"
+          } > build/licenses/Godot_LICENSE.txt
+
+      - name: Package addon zip
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist build/addon-stage/addons
+          cp -a addons/ml_upscaler build/addon-stage/addons/ml_upscaler
+          find build/addon-stage/addons/ml_upscaler -name '*.import' -delete
+          rm -f build/addon-stage/addons/ml_upscaler/bin/nvngx_dlss.dll
+          cp LICENSE build/addon-stage/addons/ml_upscaler/licenses/ml_upscaler_LICENSE.txt
+          chmod +x build/addon-stage/addons/ml_upscaler/bin/libml_upscaler.dylib \
+                   build/addon-stage/addons/ml_upscaler/native/build_macos.sh
+          (cd build/addon-stage && zip -qr "$OLDPWD/dist/ml-upscaler-addon-${VERSION}.zip" addons/ml_upscaler)
+
+      - name: Export and package Windows demo
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist build/ml-upscaler-demo-windows
+          "$HOME/.cache/godot/${GODOT_TAG}/Godot_v${GODOT_TAG}_linux.x86_64" \
+            --headless --path . \
+            --export-release "Windows Desktop" "$PWD/build/ml-upscaler-demo-windows/ml-upscaler-demo.exe"
+          cp -r build/licenses build/ml-upscaler-demo-windows/licenses
+
+          # Verify expected Windows demo files and ensure nvngx_dlss.dll is absent
+          for f in \
+            ml-upscaler-demo.exe \
+            ml-upscaler-demo.pck \
+            ml_upscaler.dll \
+            ml_upscaler_layer.json \
+            libxess.dll \
+            amd_fidelityfx_loader_vk.dll \
+            amd_fidelityfx_upscaler_vk.dll \
+            amd_fidelityfx_loader_dx12.dll \
+            amd_fidelityfx_upscaler_dx12.dll; do
+            test -s "build/ml-upscaler-demo-windows/${f}"
+          done
+          test ! -e build/ml-upscaler-demo-windows/nvngx_dlss.dll
+
+          (cd build && zip -qr "$OLDPWD/dist/ml-upscaler-demo-${VERSION}-windows.zip" ml-upscaler-demo-windows)
+
+      - name: Export and package Linux demo
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist build/ml-upscaler-demo-linux
+          "$HOME/.cache/godot/${GODOT_TAG}/Godot_v${GODOT_TAG}_linux.x86_64" \
+            --headless --path . \
+            --export-release "Linux" "$PWD/build/ml-upscaler-demo-linux/ml-upscaler-demo.x86_64"
+          chmod +x build/ml-upscaler-demo-linux/ml-upscaler-demo.x86_64
+          cp -r build/licenses build/ml-upscaler-demo-linux/licenses
+
+          test -s build/ml-upscaler-demo-linux/ml-upscaler-demo.x86_64
+          test -s build/ml-upscaler-demo-linux/ml-upscaler-demo.pck
+
+          (cd build && zip -qr "$OLDPWD/dist/ml-upscaler-demo-${VERSION}-linux.zip" ml-upscaler-demo-linux)
+
+      - name: Upload Linux, Windows & Addon archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-windows-addon
+          path: dist/*.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS Demo
+    needs: meta
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: false
+
+      - name: Cache Godot ${{ env.GODOT_TAG }} (macOS)
+        id: cache-godot
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/godot/${{ env.GODOT_TAG }}
+            ~/Library/Application Support/Godot/export_templates/${{ env.GODOT_TEMPLATE_DIR }}
+          key: godot-macos-${{ runner.arch }}-${{ env.GODOT_TAG }}-v1
+
+      - name: Install Godot ${{ env.GODOT_TAG }} and export templates
+        if: steps.cache-godot.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/godotengine/godot/releases/download/${GODOT_TAG}"
+          ARCH=$(uname -m)
+          if [ "$ARCH" = "arm64" ]; then
+            GODOT_ARCH="arm64"
+          else
+            GODOT_ARCH="x86_64"
+          fi
+          mkdir -p "$HOME/Library/Caches/godot/${GODOT_TAG}" \
+                   "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}"
+
+          curl -fSL --retry 3 "${BASE_URL}/Godot_v${GODOT_TAG}_macos.${GODOT_ARCH}.zip" -o /tmp/godot.zip
+          unzip -oq /tmp/godot.zip -d "$HOME/Library/Caches/godot/${GODOT_TAG}"
+          rm -f /tmp/godot.zip
+
+          curl -fSL --retry 3 "${BASE_URL}/Godot_v${GODOT_TAG}_export_templates.tpz" -o /tmp/templates.tpz
+          unzip -oq /tmp/templates.tpz -d /tmp/godot_templates
+          mv /tmp/godot_templates/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          rm -rf /tmp/templates.tpz /tmp/godot_templates
+
+      - name: Import project resources
+        run: |
+          "$HOME/Library/Caches/godot/${GODOT_TAG}/Godot.app/Contents/MacOS/Godot" --headless --path . --import
+
+      - name: Export and package macOS demo
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist build/macos build/macos-licenses/licenses
+          RAW_ZIP="$PWD/build/macos/ML upscaler demo.zip"
+          OUT_ZIP="$PWD/dist/ml-upscaler-demo-${VERSION}-macos.zip"
+
+          "$HOME/Library/Caches/godot/${GODOT_TAG}/Godot.app/Contents/MacOS/Godot" \
+            --headless --path . \
+            --export-release "macOS" "$RAW_ZIP"
+
+          mv "$RAW_ZIP" "$OUT_ZIP"
+
+          cp addons/ml_upscaler/licenses/* build/macos-licenses/licenses/
+          cp LICENSE build/macos-licenses/licenses/ml_upscaler_LICENSE.txt
+          cp demo/debug_menu/LICENSE.md build/macos-licenses/licenses/godot-debug-menu_LICENSE.md
+          {
+            curl -fSL --retry 3 "https://raw.githubusercontent.com/godotengine/godot/${GODOT_TAG}/LICENSE.txt"
+            printf "\n\n"
+            curl -fSL --retry 3 "https://raw.githubusercontent.com/godotengine/godot/${GODOT_TAG}/COPYRIGHT.txt"
+          } > build/macos-licenses/licenses/Godot_LICENSE.txt
+
+          # Append licenses/ at archive root without disturbing Godot's .app permissions or ad-hoc codesign
+          (cd build/macos-licenses && zip -qru "$OUT_ZIP" licenses)
+
+          # Verify exported macOS bundle contents
+          unzip -l "$OUT_ZIP"
+          unzip -l "$OUT_ZIP" | grep -q "ML upscaler demo.app/Contents/MacOS/ML upscaler demo"
+          unzip -l "$OUT_ZIP" | grep -q "libml_upscaler.dylib"
+          unzip -l "$OUT_ZIP" | grep -q "licenses/Godot_LICENSE.txt"
+
+      - name: Upload macOS archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [meta, build-linux-windows-addon, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: false
+
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh artifacts/
+
+      - name: Generate release notes
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          IS_NIGHTLY: ${{ needs.meta.outputs.is_nightly }}
+        run: |
+          python3 - <<'PY' > release_notes.md
+          import os
+
+          version = os.environ["VERSION"]
+          godot_version = os.environ["GODOT_VERSION"]
+          is_nightly = os.environ["IS_NIGHTLY"] == "true"
+          short_sha = os.environ["GITHUB_SHA"][:7]
+
+          parts = []
+          if is_nightly:
+              parts.append(f"> Rolling prerelease built from `master` (`{short_sha}`).\n")
+
+          parts.append(f"""**To use the addon in your project**, download `ml-upscaler-addon-{version}.zip` and unpack it into your project folder. Do not take it from "Source code (zip)" or "(tar.gz)": the DLLs in those are only placeholders.
+
+          The other downloads are the demo, exported with Godot {godot_version}:
+
+          | Download | Upscalers |
+          |---|---|
+          | Windows x86_64 | XeSS, FSR 3.1, FSR 4 on graphics cards AMD supports, DLSS (see below) |
+          | macOS | MetalFX Temporal, FSR 3.1 |
+          | Linux x86_64 | FSR 3.1 |
+
+          **Windows:** unpack the whole folder and keep the DLLs beside the `.exe`.
+
+          **DLSS:** `nvngx_dlss.dll` is NVIDIA's and is not included. Download it from [TechPowerUp](https://www.techpowerup.com/download/nvidia-dlss-dll/) and place it beside the `.exe`. It needs an NVIDIA RTX graphics card. Without the file, everything else works and DLSS is not listed.
+
+          **macOS:** the app is not notarized. If macOS blocks it, open System Settings → Privacy & Security and choose "Open Anyway".
+          """)
+          print("\n".join(parts), end="")
+          PY
+          cat release_notes.md
+
+      - name: Update nightly tag
+        if: needs.meta.outputs.is_nightly == 'true'
+        run: |
+          git tag -f nightly "${GITHUB_SHA}"
+          git push -f origin refs/tags/nightly
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          TITLE: ${{ needs.meta.outputs.title }}
+          IS_PRERELEASE: ${{ needs.meta.outputs.is_prerelease }}
+          IS_NIGHTLY: ${{ needs.meta.outputs.is_nightly }}
+        run: |
+          set -euo pipefail
+          EXTRA_FLAGS=()
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            EXTRA_FLAGS+=(--prerelease)
+          else
+            EXTRA_FLAGS+=(--latest)
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" artifacts/*.zip --clobber
+            gh release edit "${TAG}" --title "${TITLE}" --notes-file release_notes.md "${EXTRA_FLAGS[@]}"
+          else
+            gh release create "${TAG}" artifacts/*.zip --title "${TITLE}" --notes-file release_notes.md "${EXTRA_FLAGS[@]}"
+          fi

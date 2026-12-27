@@ -48,7 +48,7 @@ jobs:
             echo "tag=nightly" >> "$GITHUB_OUTPUT"
             echo "title=Nightly (master)" >> "$GITHUB_OUTPUT"
             echo "is_nightly=true" >> "$GITHUB_OUTPUT"
-            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
           fi
 
   build-linux-windows-addon:
@@ -307,7 +307,7 @@ jobs:
 
           parts = []
           if is_nightly:
-              parts.append(f"> Rolling prerelease built from `master` (`{short_sha}`).\n")
+              parts.append(f"> Rolling build from `master` (`{short_sha}`).\n")
 
           parts.append(f"""**To use the addon in your project**, download `ml-upscaler-addon-{version}.zip` and unpack it into your project folder. Do not take it from "Source code (zip)" or "(tar.gz)": the DLLs in those are only placeholders.
 
@@ -344,16 +344,19 @@ jobs:
           IS_NIGHTLY: ${{ needs.meta.outputs.is_nightly }}
         run: |
           set -euo pipefail
-          EXTRA_FLAGS=()
+          CREATE_FLAGS=()
+          EDIT_FLAGS=()
           if [ "${IS_PRERELEASE}" = "true" ]; then
-            EXTRA_FLAGS+=(--prerelease)
+            CREATE_FLAGS+=(--prerelease)
+            EDIT_FLAGS+=(--prerelease=true --latest=false)
           else
-            EXTRA_FLAGS+=(--latest)
+            CREATE_FLAGS+=(--latest)
+            EDIT_FLAGS+=(--prerelease=false --latest)
           fi
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" artifacts/*.zip --clobber
-            gh release edit "${TAG}" --title "${TITLE}" --notes-file release_notes.md "${EXTRA_FLAGS[@]}"
+            gh release edit "${TAG}" --title "${TITLE}" --notes-file release_notes.md "${EDIT_FLAGS[@]}"
           else
-            gh release create "${TAG}" artifacts/*.zip --title "${TITLE}" --notes-file release_notes.md "${EXTRA_FLAGS[@]}"
+            gh release create "${TAG}" artifacts/*.zip --title "${TITLE}" --notes-file release_notes.md "${CREATE_FLAGS[@]}"
           fi

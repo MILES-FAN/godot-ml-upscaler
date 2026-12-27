@@ -278,10 +278,17 @@ func _restore_depth(buffers: RenderSceneBuffersRD) -> void:
 	rd.draw_list_end()
 
 
+## Both the final copy and debanding must write to the texture the renderer will tonemap.
+static func _destination(buffers: RenderSceneBuffersRD) -> RID:
+	if buffers.get_scaling_3d_mode() == RenderingServer.VIEWPORT_SCALING_3D_MODE_BILINEAR:
+		return buffers.get_color_layer(0)
+	return buffers.get_texture(&"render_buffers", &"color_upscaled")
+
+
 ## Puts the finished picture where the engine looks for it.
 func hand_over(buffers: RenderSceneBuffersRD) -> void:
 	var size := buffers.get_target_size()
-	_run(Shaders.COPY, [_texture(buffers, &"output", size)], [buffers.get_texture(&"render_buffers", &"color_upscaled")], PackedByteArray(), size)
+	_run(Shaders.COPY, [_texture(buffers, &"output", size)], [_destination(buffers)], PackedByteArray(), size)
 
 
 ## True when the library does it. Otherwise the same dispatch is a plain upscale.
@@ -302,7 +309,7 @@ func upscale_with_library(context: int, job: Bridge.Job) -> bool:
 ## Debanding, which the engine leaves out for buffers that were set up from a script: their configuration has no property for it.
 ## Last of all, on the finished picture where the engine looks for it.
 func dither(buffers: RenderSceneBuffersRD) -> void:
-	_run(Shaders.DITHER, [], [buffers.get_texture(&"render_buffers", &"color_upscaled")], PackedByteArray(), buffers.get_target_size())
+	_run(Shaders.DITHER, [], [_destination(buffers)], PackedByteArray(), buffers.get_target_size())
 
 
 # --- helpers ---

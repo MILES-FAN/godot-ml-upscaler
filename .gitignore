@@ -1,7 +1,6 @@
 .godot/
 *.import
 CLAUDE.md
-AGENTS.md
 demo/report/
 tools/
 build/

@@ -270,7 +270,8 @@ func _wish_for(viewport: Viewport) -> _View.Wish:
 	wish.anisotropy = viewport.anisotropic_filtering_level
 	wish.debanding = viewport.use_debanding and not viewport.use_hdr_2d # as the engine: not for a target with more than 8 bits
 	wish.delta = viewport.get_process_delta_time()
-	if _MetalFX.engine_has_it() and wish.backend != _View.NONE:
+	# Native FSR retains the engine's history and auto exposure. Only a resize needs the workaround.
+	if _MetalFX.engine_has_it() and wish.backend != _View.NONE and viewport.scaling_3d_scale < 1.0:
 		wish.history = _MetalFX.needs_history(viewport)
 		wish.exposure = _MetalFX.take_exposure(viewport, wish.delta)
 	return wish

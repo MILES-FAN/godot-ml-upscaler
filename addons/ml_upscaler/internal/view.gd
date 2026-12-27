@@ -64,7 +64,7 @@ var _task_result: Array[int] = []
 ## Where the engine has MetalFX built in, buffers in MODE_OURS would make it draw over our picture. There the scene is
 ## drawn in MODE_PLAIN, and [method present] rebuilds the buffers in MODE_OURS when it is too late for MetalFX in this
 ## frame but early enough for the engine to read our picture. A rebuild empties the buffers, so passes.gd saves what the
-## engine still needs and puts it back.
+## engine still needs and puts it back. At native resolution the plain renderer can read the result directly.
 var swap := MetalFX.engine_has_it()
 var _kept_for := 0 # the buffers whose textures passes.gd keeps for us
 var _exposed_frame := LONG_AGO # the last one with auto exposure
@@ -144,6 +144,9 @@ static func drawing_mode() -> RenderingServer.ViewportScaling3DMode:
 ## After the upscaler, still inside the frame.
 func present(buffers: RenderSceneBuffersRD) -> void:
 	if swap:
+		if buffers.get_internal_size() == buffers.get_target_size():
+			_passes.hand_over(buffers)
+			return
 		_passes.save(buffers, wish.history)
 		_configure(buffers, MODE_OURS)
 		_create_output(buffers)
